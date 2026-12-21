@@ -1330,6 +1330,76 @@ $('btn-clear-seen').addEventListener('click', async () => {
   }
 });
 
+// Retroactive Manual Job Import
+$('imp-file')?.addEventListener('change', async (ev) => {
+  const file = ev.target?.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    $('imp-raw-text').value = text;
+    showToast(`Arquivo "${file.name}" carregado.`);
+  } catch (err) {
+    showToast(`Erro ao ler arquivo: ${err.message}`);
+  }
+});
+
+$('btn-import-manual')?.addEventListener('click', async () => {
+  const rawText = ($('imp-raw-text')?.value || '').trim();
+  if (!rawText) {
+    showToast('Cole o texto ou carregue um arquivo .txt primeiro.');
+    return;
+  }
+  const btn = $('btn-import-manual');
+  const out = $('imp-result');
+  btn.disabled = true;
+  try {
+    const res = await api('/api/history/import-manual', {
+      method: 'POST',
+      body: JSON.stringify({
+        rawText,
+        channel: $('imp-channel')?.value || 'whatsapp',
+      }),
+    });
+    const msg = `✅ ${res.imported} vaga(s) importada(s) (${res.detected} detectadas, ${res.duplicates} duplicadas ignoradas, ${res.totalMessages} mensagens lidas).`;
+    if (out) out.textContent = msg;
+    showToast(msg);
+  } catch (err) {
+    if (out) out.textContent = `❌ ${err.message}`;
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('btn-wa-scan-history')?.addEventListener('click', async () => {
+  const btn = $('btn-wa-scan-history');
+  const out = $('imp-result');
+  btn.disabled = true;
+  try {
+    const res = await api('/api/whatsapp/scan-history', {
+      method: 'POST',
+      body: JSON.stringify({ count: 50 }),
+    });
+    const parts = [];
+    if (res.requestedGroups?.length) {
+      parts.push(`Sincronização solicitada para: ${res.requestedGroups.join(', ')}.`);
+    }
+    if (res.missingAnchorGroups?.length) {
+      parts.push(
+        `Sem mensagem recente como âncora em: ${res.missingAnchorGroups.join(', ')} (mande 1 msg no grupo ou importe o .txt).`,
+      );
+    }
+    const msg = parts.join(' ') || 'Nenhum grupo ativo no WhatsApp.';
+    if (out) out.textContent = msg;
+    showToast(msg);
+  } catch (err) {
+    if (out) out.textContent = `❌ ${err.message}`;
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 // Digest
 async function loadDigestPreview(period) {
   try {

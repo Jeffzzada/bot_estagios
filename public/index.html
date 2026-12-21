@@ -607,6 +607,39 @@
         <pre id="digest-preview-box" style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px;white-space:pre-wrap;word-break:break-word;margin:12px 0 0;font-family:inherit;font-size:0.88rem;max-height:280px;overflow:auto;">Clique em "Diário", "Semanal" ou "Mensal" para visualizar o resumo.</pre>
       </div>
 
+      <div class="card">
+        <div class="card-header-row">
+          <div>
+            <h2>📥 Leitura Retroativa de Vagas Manuais</h2>
+            <p class="hint">Recupere vagas antigas já enviadas manualmente (ex.: LinkedIn, Vivo) para aparecerem nos resumos semanal e mensal. Aceita exportação <code>.txt</code> do WhatsApp (preservando a data original!) ou texto colado.</p>
+          </div>
+          <div class="actions" style="margin: 0;">
+            <button id="btn-wa-scan-history" class="btn btn-secondary btn-sm" type="button">🔄 Puxar do WhatsApp</button>
+          </div>
+        </div>
+        <div class="grid-2-tight" style="margin-top: 10px;">
+          <label class="field">
+            <span>Canal de origem</span>
+            <select id="imp-channel">
+              <option value="whatsapp">WhatsApp</option>
+              <option value="telegram">Telegram</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Carregar arquivo .txt exportado (opcional)</span>
+            <input id="imp-file" type="file" accept=".txt,text/plain" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Mensagens antigas ou conversa exportada</span>
+          <textarea id="imp-raw-text" rows="5" placeholder="Cole aqui as vagas antigas (com o link) ou a conversa exportada do WhatsApp (Sem mídia)..."></textarea>
+        </label>
+        <div class="actions">
+          <button id="btn-import-manual" class="btn btn-primary btn-sm" type="button">📥 Importar para o Histórico</button>
+        </div>
+        <p id="imp-result" class="hint"></p>
+      </div>
+
       <div class="grid-2">
         <div class="card">
           <h2>Template &amp; Regras de Disparo</h2>

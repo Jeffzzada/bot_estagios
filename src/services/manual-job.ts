@@ -10,7 +10,7 @@ const URL_REGEX = /https?:\/\/[^\s"'<>)]+/gi;
 const IGNORED_CHAT_URL_REGEX = /^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me|chat\.whatsapp\.com|wa\.me)\//i;
 
 const JOB_SIGNAL_REGEX =
-  /\b(?:est[aá]gio|estagi[aá]ri[oa]|vaga|oportunidade|programa de est[aá]gio|trainee|bolsa|remunera[cç][aã]o|candidat|inscrev|inscri[cç]|processo seletivo|curr[ií]culo|home office|presencial|h[ií]brid[oa])\b/i;
+  /(?:^|\s)#(?:est[aá]gios?|vagas?|manual)\b|\b(?:est[aá]gios?|estagi[aá]ri[oa]s?|vagas?|oportunidades?|programas? de est[aá]gios?|trainee|bolsa|remunera[cç][aã]o|candidat|inscrev|inscri[cç]|processo seletivo|curr[ií]culo|home office|presencial|h[ií]brid[oa])\b/i;
 
 const CAREER_URL_HINT_REGEX =
   /(?:gupy\.io|ciee\.org\.br|nube\.com\.br|superestagios\.com\.br|linkedin\.com\/(?:comm\/)?jobs|vagas\.com|kenoby|solides|lever\.co|greenhouse\.io|workday|myworkdayjobs|successfactors|carreiras|trabalheconosco|talentos|recrutamento|estagio|vaga|job|career|recruit)/i;
@@ -208,17 +208,35 @@ export async function recordManualJobIfDetected(params: {
   targetName: string;
   rawText: string;
   extraUrls?: string[];
+  createdAtIso?: string;
+  dedupHours?: number;
+  maxAgeDays?: number;
   onStateChange?: () => void;
 }): Promise<JobHistoryItem | null> {
   const parsed = parseManualJobMessage(params.rawText, params.store, params.extraUrls);
   if (!parsed) return null;
 
-  // Avoid duplicate manual records when the same link is reposted in multiple groups or within 12h
-  const recent = params.store.getHistory(80);
+  const timestampMs = params.createdAtIso ? Date.parse(params.createdAtIso) : Date.now();
+  const createdAt = Number.isFinite(timestampMs)
+    ? new Date(timestampMs).toISOString()
+    : new Date().toISOString();
+
+  if (params.maxAgeDays && Number.isFinite(timestampMs)) {
+    const ageMs = Date.now() - timestampMs;
+    if (ageMs > params.maxAgeDays * 24 * 60 * 60 * 1000) {
+      return null;
+    }
+  }
+
+  // Avoid duplicate manual records when the same link already exists in history within dedup window
+  const dedupMs = (params.dedupHours ?? 12) * 60 * 60 * 1000;
+  const recent = params.store.getHistory(1000);
+  const targetRefMs = Number.isFinite(timestampMs) ? timestampMs : Date.now();
   const existing = recent.find((item) => {
     if (item.jobKey === parsed.jobKey || normalizeText(item.url) === normalizeText(parsed.url)) {
-      const ageMs = Date.now() - Date.parse(item.createdAt);
-      return Number.isFinite(ageMs) && ageMs < 12 * 60 * 60 * 1000;
+      const itemMs = Date.parse(item.createdAt);
+      if (!Number.isFinite(itemMs)) return true;
+      return Math.abs(targetRefMs - itemMs) < dedupMs;
     }
     return false;
   });
@@ -228,7 +246,7 @@ export async function recordManualJobIfDetected(params: {
   const item: JobHistoryItem = {
     id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     jobKey: parsed.jobKey,
-    createdAt: new Date().toISOString(),
+    createdAt,
     source: 'manual',
     sourceLabel: `Manual (${channelLabel})`,
     title: parsed.title,
@@ -257,4 +275,154 @@ export async function recordManualJobIfDetected(params: {
   );
   params.onStateChange?.();
   return item;
+}
+
+export interface TranscriptMessage {
+  text: string;
+  createdAtIso?: string;
+}
+
+const WHATSAPP_EXPORT_HEADER_REGEX =
+  /^(?:\[)?(\d{1,2})\/(\d{1,2})\/(\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\])?\s*(?:-\s*)?([^:]+?):\s*([\s\S]*)$/;
+
+function parseBrDateTimeToIso(
+  dayRaw: string,
+  monthRaw: string,
+  yearRaw: string,
+  hourRaw: string,
+  minRaw: string,
+  secRaw?: string,
+): string | undefined {
+  const day = Number(dayRaw);
+  const month = Number(monthRaw);
+  let year = Number(yearRaw);
+  if (year < 100) year += 2000;
+  const hour = Number(hourRaw);
+  const min = Number(minRaw);
+  const sec = Number(secRaw ?? 0);
+  if (
+    !Number.isFinite(day) ||
+    !Number.isFinite(month) ||
+    !Number.isFinite(year) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour < 0 ||
+    hour > 23 ||
+    min < 0 ||
+    min > 59
+  ) {
+    return undefined;
+  }
+  const isoLocal =
+    `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}` +
+    `T${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}-03:00`;
+  const ms = Date.parse(isoLocal);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+}
+
+export function splitWhatsAppExportOrRawText(
+  rawInput: string,
+  fallbackDateIso?: string,
+): TranscriptMessage[] {
+  const normalized = rawInput.replace(/\r\n/g, '\n').replace(/\u200e|\ufeff/g, '');
+  const lines = normalized.split('\n');
+  const exportMessages: TranscriptMessage[] = [];
+  let current: TranscriptMessage | null = null;
+
+  for (const line of lines) {
+    const match = line.match(WHATSAPP_EXPORT_HEADER_REGEX);
+    if (match) {
+      if (current && current.text.trim()) exportMessages.push(current);
+      current = {
+        createdAtIso: parseBrDateTimeToIso(
+          match[1],
+          match[2],
+          match[3],
+          match[4],
+          match[5],
+          match[6],
+        ),
+        text: match[8] ?? '',
+      };
+    } else if (current) {
+      current.text += `\n${line}`;
+    }
+  }
+  if (current && current.text.trim()) {
+    exportMessages.push(current);
+  }
+
+  if (exportMessages.length > 0) {
+    return exportMessages;
+  }
+
+  // Fallback: free-form pasted text (split by blank lines if multiple URL blocks exist)
+  const blocks = normalized
+    .split(/\n\s*\n+/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (blocks.length > 1) {
+    return blocks.map((text) => ({ text, createdAtIso: fallbackDateIso }));
+  }
+
+  return normalized.trim() ? [{ text: normalized.trim(), createdAtIso: fallbackDateIso }] : [];
+}
+
+export interface ManualImportResult {
+  totalMessages: number;
+  detected: number;
+  imported: number;
+  duplicates: number;
+  items: JobHistoryItem[];
+}
+
+export async function importManualJobsFromTranscript(params: {
+  store: ConfigStore;
+  rawText: string;
+  channel: 'whatsapp' | 'telegram';
+  targetName?: string;
+  defaultDateIso?: string;
+  maxAgeDays?: number;
+  onStateChange?: () => void;
+}): Promise<ManualImportResult> {
+  const messages = splitWhatsAppExportOrRawText(params.rawText, params.defaultDateIso);
+  let detected = 0;
+  let duplicates = 0;
+  const items: JobHistoryItem[] = [];
+
+  for (const msg of messages) {
+    const parsed = parseManualJobMessage(msg.text, params.store);
+    if (!parsed) continue;
+    detected += 1;
+
+    const saved = await recordManualJobIfDetected({
+      store: params.store,
+      channel: params.channel,
+      targetId: `import:${params.channel}`,
+      targetName: params.targetName?.trim() || 'Importação Manual',
+      rawText: msg.text,
+      createdAtIso: msg.createdAtIso ?? params.defaultDateIso,
+      dedupHours: 24 * 45,
+      maxAgeDays: params.maxAgeDays,
+    });
+    if (saved) {
+      items.push(saved);
+    } else {
+      duplicates += 1;
+    }
+  }
+
+  if (items.length > 0) {
+    params.onStateChange?.();
+  }
+
+  return {
+    totalMessages: messages.length,
+    detected,
+    imported: items.length,
+    duplicates,
+    items,
+  };
 }

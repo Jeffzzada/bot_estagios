@@ -854,7 +854,8 @@ export function buildBotHelpText(channel: 'telegram' | 'whatsapp'): string {
     `*🔎 Busca & Outros Envios:*\n` +
     `• \`!buscar\` — Varredura imediata em Gupy, CIEE, Nube, Super Estágios e LinkedIn\n` +
     `• \`!enviar <curso/plataforma>\` — Dispara em todos os canais ativos\n` +
-    `• \`!resumo\` — Resumo diário (ou \`!resumo semanal\` / \`!resumo mensal\`)\n\n` +
+    `• \`!resumo\` — Resumo diário (ou \`!resumo semanal\` / \`!resumo mensal\`)\n` +
+    `• \`!lerhistorico\` — Puxa mensagens antigas do grupo para registrar vagas manuais\n\n` +
     `*🎓 Editar Cursos & Cidades (RMS):*\n` +
     `• \`!cursos\` — Lista os cursos e cidades ativos\n` +
     `• \`!curso add <c1, c2>\` | \`!cursos del <c1, c2>\` | \`!curso padrao\`\n` +

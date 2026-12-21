@@ -5,7 +5,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { ConfigStore } from '../src/config/store.js';
 import { DigestService } from '../src/services/digest.js';
-import { parseManualJobMessage, recordManualJobIfDetected } from '../src/services/manual-job.js';
+import {
+  importManualJobsFromTranscript,
+  parseManualJobMessage,
+  recordManualJobIfDetected,
+  splitWhatsAppExportOrRawText,
+} from '../src/services/manual-job.js';
 
 test('manual job parser detects dedicated corporate links (Vivo) and ignores casual chat and bot messages', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bot-estagios-manual-'));
@@ -155,6 +160,49 @@ test('DigestService includes manual jobs in weekly and monthly summaries and sch
     const second = await digest.checkAndRunDueDigests(now);
     assert.equal(second.ranMonthly, false);
     assert.ok(waSent.some((m) => m.includes('Resumo Mensal')));
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('importManualJobsFromTranscript parses WhatsApp export dates, preserves multi-line jobs, and deduplicates', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bot-estagios-import-'));
+  try {
+    const store = new ConfigStore(path.join(tmpDir, 'db.json'));
+    await store.init();
+
+    const exportTxt = [
+      '19/12/2026 10:15 - Jefferson: Bom dia pessoal!',
+      '19/12/2026 14:22 - Jefferson: Estágio em TI - LinkedIn Salvador',
+      'Cursos: Análise e Desenvolvimento de Sistemas',
+      'https://www.linkedin.com/jobs/view/9876543210/',
+      '[20/12/2026, 09:05:10] Jefferson: Oportunidade Estágio Vivo https://carreiras.vivo.com.br/estagio-ssa-2026',
+      '20/12/2026 09:10 - Jefferson: Oportunidade Estágio Vivo https://carreiras.vivo.com.br/estagio-ssa-2026',
+      '20/12/2026 12:00 - Jefferson: !help',
+    ].join('\n');
+
+    const msgs = splitWhatsAppExportOrRawText(exportTxt);
+    assert.equal(msgs.length, 5);
+    assert.equal(msgs[1].createdAtIso, '2026-12-19T17:22:00.000Z'); // 14:22 -03:00
+
+    const res = await importManualJobsFromTranscript({
+      store,
+      rawText: exportTxt,
+      channel: 'whatsapp',
+      targetName: 'Grupo Estágios',
+      maxAgeDays: 365,
+    });
+    assert.equal(res.totalMessages, 5);
+    assert.equal(res.detected, 3);
+    assert.equal(res.imported, 2);
+    assert.equal(res.duplicates, 1);
+
+    const history = store.getHistory(10);
+    assert.equal(history.length, 2);
+    const li = history.find((h) => h.url.includes('linkedin.com/jobs/view/9876543210'));
+    assert.ok(li);
+    assert.equal(li.createdAt, '2026-12-19T17:22:00.000Z');
+    assert.ok(li.matchedCourses.includes('Análise e Desenvolvimento de Sistemas (ADS)'));
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

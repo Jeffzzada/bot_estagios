@@ -14,6 +14,7 @@ import type {
   TelegramTarget,
 } from '../config/types.js';
 import { DigestService, type DigestPeriod } from '../services/digest.js';
+import { importManualJobsFromTranscript } from '../services/manual-job.js';
 import {
   DuplicateJobError,
   SendingPausedError,
@@ -516,6 +517,48 @@ export class WebDashboardServer {
       await this.deps.store.clearSeenJobs();
       this.notifyStateChanged();
       res.json({ ok: true, seenJobsCount: 0 });
+    });
+
+    this.app.post('/api/history/import-manual', async (req: Request, res: Response) => {
+      try {
+        const body = (req.body ?? {}) as {
+          rawText?: string;
+          channel?: string;
+          targetName?: string;
+          defaultDateIso?: string;
+          maxAgeDays?: number;
+        };
+        const rawText = String(body.rawText ?? '').trim();
+        if (!rawText) {
+          res.status(400).json({ ok: false, error: 'Cole o texto ou envie um arquivo .txt de conversa.' });
+          return;
+        }
+        const channel = body.channel === 'telegram' ? 'telegram' : 'whatsapp';
+        const result = await importManualJobsFromTranscript({
+          store: this.deps.store,
+          rawText,
+          channel,
+          targetName: body.targetName,
+          defaultDateIso: body.defaultDateIso,
+          maxAgeDays: body.maxAgeDays ? Number(body.maxAgeDays) : 45,
+          onStateChange: () => this.notifyStateChanged(),
+        });
+        res.json({ ok: true, ...result });
+      } catch (error) {
+        res.status(400).json({ ok: false, error: (error as Error).message });
+      }
+    });
+
+    this.app.post('/api/whatsapp/scan-history', async (req: Request, res: Response) => {
+      try {
+        const body = (req.body ?? {}) as { count?: number };
+        const result = await this.deps.whatsapp.requestRetroactiveGroupScan({
+          count: body.count ? Number(body.count) : 50,
+        });
+        res.json({ ok: true, ...result });
+      } catch (error) {
+        res.status(400).json({ ok: false, error: (error as Error).message });
+      }
     });
 
     this.app.post('/api/config/search', async (req: Request, res: Response) => {

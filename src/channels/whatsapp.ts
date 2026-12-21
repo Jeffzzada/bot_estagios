@@ -9,6 +9,7 @@ import makeWASocket, {
   normalizeMessageContent,
   useMultiFileAuthState,
   type WAMessage,
+  type WAMessageKey,
   type WASocket,
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
@@ -75,12 +76,8 @@ export function phoneDigitsMatch(candidateDigitsRaw: string, adminPhoneRaw: stri
   return false;
 }
 
-export function isMessageTimestampRecent(
-  messageTimestamp: unknown,
-  nowMs = Date.now(),
-  maxAgeSeconds = 90,
-): boolean {
-  if (messageTimestamp === undefined || messageTimestamp === null) return true;
+export function extractMessageTimestampMs(messageTimestamp: unknown): number | undefined {
+  if (messageTimestamp === undefined || messageTimestamp === null) return undefined;
   let seconds = Number.NaN;
   if (typeof messageTimestamp === 'number') {
     seconds = messageTimestamp;
@@ -91,11 +88,18 @@ export function isMessageTimestampRecent(
   } else {
     seconds = Number(messageTimestamp);
   }
-  if (!Number.isFinite(seconds) || seconds <= 0) return true;
-  if (seconds > 1e12) {
-    seconds = Math.floor(seconds / 1000);
-  }
-  return Math.floor(nowMs / 1000) - seconds <= maxAgeSeconds;
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return seconds > 1e12 ? seconds : seconds * 1000;
+}
+
+export function isMessageTimestampRecent(
+  messageTimestamp: unknown,
+  nowMs = Date.now(),
+  maxAgeSeconds = 90,
+): boolean {
+  const tsMs = extractMessageTimestampMs(messageTimestamp);
+  if (tsMs === undefined) return true;
+  return Math.floor(nowMs / 1000) - Math.floor(tsMs / 1000) <= maxAgeSeconds;
 }
 
 export function extractSenderJidCandidates(msg: WAMessage): string[] {
@@ -172,6 +176,7 @@ export class WhatsAppService implements WhatsAppJobSender {
   private readonly authDir: string;
   private readonly seenCommandIds = new Set<string>();
   private readonly sentBotMessageIds = new Set<string>();
+  private readonly oldestAnchorByJid = new Map<string, { key: WAMessageKey; timestampMs: number }>();
 
   constructor(
     private readonly store: ConfigStore,
@@ -332,6 +337,17 @@ export class WhatsAppService implements WhatsAppJobSender {
           });
         }
       });
+
+      sock.ev.on('messaging-history.set', async ({ messages }) => {
+        if (!Array.isArray(messages) || messages.length === 0) return;
+        const imported = await this.processRetroactiveMessages(messages, 45).catch(() => 0);
+        if (imported > 0) {
+          emitRuntimeLog(
+            'info',
+            `📥 [WhatsApp Histórico] ${imported} vaga(s) manual(is) recuperada(s) do histórico sincronizado.`,
+          );
+        }
+      });
     } catch (error) {
       this.status = 'disconnected';
       this.lastError = (error as Error).message;
@@ -467,6 +483,86 @@ export class WhatsAppService implements WhatsAppJobSender {
     return resolved;
   }
 
+  private rememberOldestAnchor(msg: WAMessage): void {
+    const jid = msg.key.remoteJid;
+    if (!jid || !msg.key.id) return;
+    const tsMs = extractMessageTimestampMs(msg.messageTimestamp) ?? Date.now();
+    const existing = this.oldestAnchorByJid.get(jid);
+    if (!existing || tsMs < existing.timestampMs) {
+      this.oldestAnchorByJid.set(jid, { key: msg.key, timestampMs: tsMs });
+    }
+  }
+
+  private async processRetroactiveMessages(messages: WAMessage[], maxAgeDays = 30): Promise<number> {
+    const config = this.store.getConfig();
+    const activeTargets = new Map(
+      config.whatsapp.targets.filter((t) => t.enabled).map((t) => [t.jid, t]),
+    );
+    if (activeTargets.size === 0) return 0;
+
+    let imported = 0;
+    for (const msg of messages) {
+      if (!msg.message) continue;
+      const remoteJid = msg.key.remoteJid;
+      if (!remoteJid) continue;
+      const target = activeTargets.get(remoteJid);
+      if (!target) continue;
+      if (msg.key.id && this.sentBotMessageIds.has(msg.key.id)) continue;
+
+      this.rememberOldestAnchor(msg);
+
+      const content = normalizeMessageContent(msg.message);
+      if (!content) continue;
+      const rawText =
+        content.conversation ||
+        content.extendedTextMessage?.text ||
+        content.imageMessage?.caption ||
+        content.videoMessage?.caption ||
+        '';
+      if (!rawText.trim()) continue;
+
+      const tsMs = extractMessageTimestampMs(msg.messageTimestamp);
+      const saved = await recordManualJobIfDetected({
+        store: this.store,
+        channel: 'whatsapp',
+        targetId: target.jid,
+        targetName: target.name,
+        rawText,
+        createdAtIso: tsMs ? new Date(tsMs).toISOString() : undefined,
+        dedupHours: 24 * 45,
+        maxAgeDays,
+        onStateChange: this.onStateChange,
+      });
+      if (saved) imported += 1;
+    }
+    return imported;
+  }
+
+  async requestRetroactiveGroupScan(options?: {
+    days?: number;
+    count?: number;
+  }): Promise<{ requestedGroups: string[]; missingAnchorGroups: string[] }> {
+    if (!this.sock || this.status !== 'connected') {
+      throw new Error('WhatsApp precisa estar conectado para puxar mensagens antigas.');
+    }
+    const count = Math.max(10, Math.min(100, Number(options?.count ?? 50) || 50));
+    const targets = this.store.getConfig().whatsapp.targets.filter((t) => t.enabled);
+    const requestedGroups: string[] = [];
+    const missingAnchorGroups: string[] = [];
+
+    for (const target of targets) {
+      const anchor = this.oldestAnchorByJid.get(target.jid);
+      if (!anchor) {
+        missingAnchorGroups.push(target.name);
+        continue;
+      }
+      await this.sock.fetchMessageHistory(count, anchor.key, anchor.timestampMs);
+      requestedGroups.push(target.name);
+    }
+
+    return { requestedGroups, missingAnchorGroups };
+  }
+
   private async handleIncomingMessage(
     msg: WAMessage,
     upsertType: 'notify' | 'append' = 'notify',
@@ -544,15 +640,17 @@ export class WhatsAppService implements WhatsAppJobSender {
 
     const targetGroup = config.whatsapp.targets.find((t) => t.enabled && t.jid === remoteJid);
     if (targetGroup) {
-      if (upsertType === 'append' && !isMessageTimestampRecent(msg.messageTimestamp, Date.now(), 90)) {
-        return;
-      }
+      this.rememberOldestAnchor(msg);
+      const tsMs = extractMessageTimestampMs(msg.messageTimestamp);
       await recordManualJobIfDetected({
         store: this.store,
         channel: 'whatsapp',
         targetId: targetGroup.jid,
         targetName: targetGroup.name,
         rawText,
+        createdAtIso: tsMs ? new Date(tsMs).toISOString() : undefined,
+        dedupHours: upsertType === 'append' ? 24 * 45 : 12,
+        maxAgeDays: 45,
         onStateChange: this.onStateChange,
       });
       return;
@@ -718,6 +816,31 @@ export class WhatsAppService implements WhatsAppJobSender {
           : 'daily';
       const report = this.digest.buildDigestReport(period);
       await this.sendCommandReply(remoteJid, report.whatsappText);
+      return;
+    }
+
+    if (cmd === 'lerhistorico' || cmd === 'retroativo' || cmd === 'historico') {
+      try {
+        const res = await this.requestRetroactiveGroupScan({ count: 50 });
+        const parts: string[] = [];
+        if (res.requestedGroups.length > 0) {
+          parts.push(
+            `✅ Pedi ao WhatsApp as últimas mensagens de: *${res.requestedGroups.join(', ')}*.\nAs vagas com link serão registradas automaticamente em alguns segundos e entrarão nos resumos diário/semanal/mensal.`,
+          );
+        }
+        if (res.missingAnchorGroups.length > 0) {
+          parts.push(
+            `ℹ️ Ainda não recebi nenhuma mensagem recente nestes grupos desde o último reinício: *${res.missingAnchorGroups.join(', ')}*.\n` +
+              `Envie qualquer mensagem no grupo e rode *!lerhistorico* de novo — OU importe o texto / arquivo .txt exportado do WhatsApp na aba *Histórico* do Painel Web.`,
+          );
+        }
+        await this.sendCommandReply(
+          remoteJid,
+          parts.join('\n\n') || '⚠️ Nenhum grupo de destino ativo no WhatsApp.',
+        );
+      } catch (err) {
+        await this.sendCommandReply(remoteJid, `❌ ${(err as Error).message}`);
+      }
       return;
     }
 
