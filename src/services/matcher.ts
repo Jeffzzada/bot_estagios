@@ -222,9 +222,10 @@ export function extractExplicitCourseSpans(rawRequiredText: string): string[] {
   };
 
   const patterns = [
-    /(?:cursos?(?:\s+aceitos|\s+exigidos)?|formacao(?:\s+academica)?|graduacao\s+exigida|escolaridade)\s*:\s*([^.;\n]+)/gi,
-    /(?:estudantes?|alunos?|graduandos?|academicos?)\s+(?:do\s+[^\n.;:]{1,45}?\s+)?(?:da\s+|do\s+|de\s+)?(?:graduacao|curso|cursos|ensino\s+superior|nivel\s+superior|faculdade|tecnologo|tecnico)\s+(?:em|de|na\s+area\s+de)\s+([^.;\n]+)/gi,
+    /(?:cursos?(?:\s+aceitos|\s+exigidos|\s+elegiveis?)?|formacao(?:\s+academica)?|graduacao\s+exigida|escolaridade)\s*:\s*([^.;\n]+)/gi,
+    /(?:estudantes?|alunos?|graduandos?|academicos?|universitarios?)\s+(?:do\s+[^\n.;:]{1,45}?\s+)?(?:da\s+|do\s+|de\s+)?(?:graduacao|curso|cursos|ensino\s+superior|nivel\s+superior|faculdade|tecnologo|tecnico)\s+(?:em|de|na\s+area\s+de)\s+([^.;\n]+)/gi,
     /(?:cursando(?:\s+(?:entre|a\s+partir|do|o)\s+[^\n.;:]{1,40})?|graduacao(?:\s+em\s+andamento|\s+completa\s+ou\s+cursando)?|ensino\s+superior(?:\s+em\s+andamento|\s+cursando)?|curso\s+superior(?:\s+em\s+andamento|\s+cursando)?|bacharelado|tecnologo|tecnico)\s+(?:nos?\s+cursos?\s+(?:de|em)|na\s+area\s+de|em)\s+([^.;\n]+)/gi,
+    /(?:dos?\s+)?cursos?\s+de\s+([^.;\n]{3,220})/gi,
     /(?:cursando(?:\s+ensino\s+superior)?|estudantes?\s+de|alunos?\s+de)\s+([^.;\n]{3,200})/gi,
     /(?:pre-?requisitos?|requisitos(?:\s+e\s+qualificacoes)?)\s*:\s*([^.\n;]+)/gi,
     /(?:^|\n)\s*requisitos\s+e\s+qualificacoes\s*\n\s*([^\n]{3,240})/gi,
@@ -248,9 +249,24 @@ const GENERIC_TI_SPAN_PATTERN =
   /\b(?:tecnologia\s+da\s+informacao|areas?\s+de\s+ti|cursos?\s+de\s+ti|computacao|informatica)\b/;
 
 const TECHNICAL_ONLY_TITLE_PATTERN =
-  /\b(?:estagio\s+tecnico|estagiari[oa]\s+tecnico|tecnico\s+em\s+estagio|estagio\s+de\s+nivel\s+tecnico|nivel\s+tecnico)\b/i;
+  /\b(?:estagio\s+tecnico|estagiari[oa]\s+tecnico|tecnico\s+em\s+estagio|estagio\s+de\s+nivel\s+tecnico|nivel\s+tecnico|cursando\s+nivel\s+medio|nivel\s+medio|ensino\s+medio)\b/i;
+const HIGH_SCHOOL_ONLY_SPAN_PATTERN =
+  /\b(?:ensino\s+medio|nivel\s+medio|medio[\s-]tecnico)\b/i;
 const SUPERIOR_MENTION_PATTERN =
   /\b(?:ensino\s+superior|nivel\s+superior|curso\s+superior|graduacao|bacharelado|licenciatura|tecnologo)\b/i;
+
+function isHighSchoolOnlyJob(job: ScrapedJob, strictPoolRaw: string): boolean {
+  const normTitle = normalizeText(job.title);
+  const normStrict = normalizeText(strictPoolRaw);
+  const hasHighSchool =
+    /\b(?:nivel\s+medio|ensino\s+medio|cursando\s+nivel\s+medio|medio[\s-]tecnico)\b/.test(normTitle) ||
+    HIGH_SCHOOL_ONLY_SPAN_PATTERN.test(normStrict);
+  if (!hasHighSchool) return false;
+  if (SUPERIOR_MENTION_PATTERN.test(normTitle) || SUPERIOR_MENTION_PATTERN.test(normStrict)) {
+    return false;
+  }
+  return true;
+}
 
 function isTechnicalOnlyJob(job: ScrapedJob, strictPoolRaw: string, rawRequiredBody: string): boolean {
   const normTitle = normalizeText(job.title);
@@ -258,8 +274,14 @@ function isTechnicalOnlyJob(job: ScrapedJob, strictPoolRaw: string, rawRequiredB
   const normStrict = normalizeText(strictPoolRaw);
   const normBody = normalizeText(rawRequiredBody);
 
+  const explicitSpanSaysTechnical =
+    /curso\s+elegivel\s*:\s*tecnico\s+em\b/.test(normBody) ||
+    /cursos?(?:\s+aceitos|\s+exigidos|\s+elegiveis?)?\s*:\s*tecnico\s+em\b/.test(normBody) ||
+    /^tecnico\s+em\b/.test(normStrict);
+
   const signalsTechnical =
     TECHNICAL_ONLY_TITLE_PATTERN.test(normTitle) ||
+    explicitSpanSaysTechnical ||
     (/\bnivel\s+tecnico\b/.test(normReq) && !SUPERIOR_MENTION_PATTERN.test(normReq));
 
   if (!signalsTechnical) return false;
@@ -267,6 +289,7 @@ function isTechnicalOnlyJob(job: ScrapedJob, strictPoolRaw: string, rawRequiredB
   // Allow superior/tecnologo matches if the job explicitly states it also accepts higher education
   if (SUPERIOR_MENTION_PATTERN.test(normTitle)) return false;
   if (SUPERIOR_MENTION_PATTERN.test(normStrict)) return false;
+  if (explicitSpanSaysTechnical) return true;
   if (SUPERIOR_MENTION_PATTERN.test(normBody)) return false;
 
   return true;
@@ -407,7 +430,12 @@ export function matchJob(
       : [job.title, ...explicitSpans].join('\n');
   const strictPoolNorm = normalizeText(strictPoolRaw);
 
-  const technicalOnly = isTechnicalOnlyJob(job, strictPoolRaw, rawRequiredBody);
+  const highSchoolOnly = isHighSchoolOnlyJob(job, strictPoolRaw);
+  if (highSchoolOnly && !/\bmedio[\s-]tecnico\b/i.test(normalizeText(strictPoolRaw))) {
+    return null;
+  }
+
+  const technicalOnly = isTechnicalOnlyJob(job, strictPoolRaw, rawRequiredBody) || highSchoolOnly;
 
   const courseRules = resolveActiveCourseRules(search);
   const extraKws = search.extraKeywords.map((k) => k.trim()).filter(Boolean);

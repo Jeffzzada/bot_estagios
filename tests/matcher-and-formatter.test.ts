@@ -372,4 +372,53 @@ test('matchJob fixes generic Engenharias, Estagio Tecnico level filtering, title
   assert.equal(digestJobs.length, 2);
   assert.match(digestJobs[0].description ?? '', /Farmácia/);
   assert.match(digestJobs[1].description ?? '', /Mecânica/);
+
+  // Real live Gupy regression cases:
+  // 1. High-school internship mentioning "administração de shoppings" in company blurb must be rejected
+  const highSchoolAudit = matchJob(
+    baseJob({
+      externalId: '12976337',
+      title: 'Pessoa Estagiária de Auditoria (Cursando Nível Médio)',
+      company: 'ALLOS',
+      description:
+        'A empresa se tornou líder na administração de shoppings no Brasil. Requisitos: Cursando ensino médio ou médio-técnico.',
+    }),
+    cfg.search,
+    cfg.dispatch,
+  );
+  assert.equal(highSchoolAudit, null);
+
+  // 2. Technical-only "qualificaçõesCurso elegível: Técnico em ..." (glued Gupy heading) must not match Superior Administração
+  const maintenanceTech = matchJob(
+    baseJob({
+      externalId: '13061192',
+      title: 'Estágio em Manutenção Predial | Salvador',
+      company: "Rede D'Or",
+      description:
+        'Requisitos e qualificaçõesCurso elegível: Técnico em Eletrotécnica, Eletricista, Administração e Correlatos ;',
+    }),
+    cfg.search,
+    cfg.dispatch,
+  );
+  assert.equal(maintenanceTech, null);
+
+  // 3. "dos cursos de Ciência da Computação, Engenharias, Sistemas de Informação e afins" must match Engineering presets too
+  const visagioDev = matchJob(
+    baseJob({
+      externalId: '11357264',
+      title: 'Visagio Talentos - Estágio: Desenvolvedor(a) de Software',
+      city: '',
+      state: '',
+      locationLabel: 'Remoto',
+      modality: 'remoto',
+      description:
+        'Destinado a universitários dos cursos de Ciência da Computação, Engenharias, Sistemas de Informação e afins.',
+    }),
+    cfg.search,
+    cfg.dispatch,
+  );
+  assert.ok(visagioDev);
+  assert.ok(visagioDev.matchedCourses.includes('Engenharia da Computação'));
+  assert.ok(visagioDev.matchedCourses.includes('Engenharia Mecânica'));
+  assert.ok(visagioDev.matchedCourses.includes('Engenharia de Controle e Automação'));
 });
