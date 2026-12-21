@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EstágioBot Salvador &amp; RMS — Telegram &amp; WhatsApp</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon">🎓</span>
+      <div>
+        <h1>EstágioBot — Salvador &amp; RMS</h1>
+        <p>Gupy, CIEE, Nube, Super Estágios, LinkedIn + Canais/E-mail • Alertas no Telegram e WhatsApp</p>
+      </div>
+    </div>
+    <div class="status-pills">
+      <div id="pill-scheduler" class="pill pill-muted">Agendador: —</div>
+      <div id="pill-whatsapp" class="pill pill-muted">WhatsApp: Desconectado</div>
+      <div id="pill-telegram" class="pill pill-muted">Telegram: Desconectado</div>
+      <div id="pill-monitor" class="pill pill-muted">Monitor: Pausado</div>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="search">🔎 Buscar &amp; Prévia</button>
+    <button class="tab" data-tab="filters">🎓 Cursos &amp; RMS</button>
+    <button class="tab" data-tab="sources">🌐 Fontes &amp; Agendamento</button>
+    <button class="tab" data-tab="whatsapp">💬 WhatsApp (QR Code)</button>
+    <button class="tab" data-tab="telegram">✈️ Telegram</button>
+    <button class="tab" data-tab="monitor">📡 Canais (Monitor)</button>
+    <button class="tab" data-tab="history">📜 Histórico &amp; Template</button>
+    <button class="tab" data-tab="runtime">🖥️ Sistema &amp; Logs</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: SEARCH & PREVIEW -->
+    <section id="tab-search" class="tab-panel active">
+      <div class="card">
+        <div class="card-header-row">
+          <div>
+            <h2>Varredura de Vagas (Salvador &amp; Região Metropolitana)</h2>
+            <p class="hint" id="scan-schedule-info">Carregando status do agendador...</p>
+          </div>
+          <div class="actions" style="margin: 0;">
+            <button id="btn-scan-preview" class="btn btn-primary">🔍 Buscar Prévia (Sem Enviar)</button>
+            <button id="btn-scan-dispatch" class="btn btn-success">🚀 Buscar e Enviar Novas</button>
+            <button id="btn-scan-baseline" class="btn btn-secondary">📌 Marcar Atuais como Vistas</button>
+            <button id="btn-toggle-sending" class="btn btn-danger">🛑 Parar Envios</button>
+          </div>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <span class="metric-label">Cursos Selecionados</span>
+            <strong id="kpi-courses" class="metric-value">0</strong>
+            <span class="metric-sub">Filtros ativos</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Cidades (RMS)</span>
+            <strong id="kpi-cities" class="metric-value">0</strong>
+            <span id="kpi-remote" class="metric-sub">Remoto: —</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Vagas Já Vistas (Dedup)</span>
+            <strong id="kpi-seen" class="metric-value">0</strong>
+            <span class="metric-sub">Não reenvia repetidas</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Última Varredura</span>
+            <strong id="kpi-last-scan" class="metric-value">—</strong>
+            <span id="kpi-last-scan-sub" class="metric-sub">Aguardando primeira busca</span>
+          </div>
+        </div>
+
+        <div id="scan-sources-summary" class="list-box"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <div>
+            <h2>Vagas Compatíveis Encontradas</h2>
+            <p class="hint">Clique em "Buscar Prévia" acima para listar o que está aberto agora em Salvador/RMS sem disparar nos grupos.</p>
+          </div>
+          <div class="grid-3-tight" style="min-width: 360px;">
+            <input id="preview-filter-text" type="text" placeholder="Filtrar prévia (empresa, título)..." />
+            <select id="preview-filter-source">
+              <option value="all">Todas as plataformas</option>
+              <option value="gupy">Gupy</option>
+              <option value="ciee">CIEE</option>
+              <option value="nube">Nube</option>
+              <option value="superestagios">Super Estágios</option>
+              <option value="linkedin">LinkedIn</option>
+              <option value="email">Alertas E-mail</option>
+            </select>
+            <select id="preview-filter-course">
+              <option value="all">Todos os cursos</option>
+            </select>
+          </div>
+        </div>
+        <div class="actions" style="justify-content: space-between; align-items: center;">
+          <label class="checkbox" style="margin: 0;">
+            <input id="preview-force-dup" type="checkbox" />
+            <span>Incluir vagas já vistas ao enviar filtradas</span>
+          </label>
+          <button id="btn-dispatch-filtered" class="btn btn-success btn-sm" type="button" disabled>
+            🚀 Enviar Filtradas (0)
+          </button>
+        </div>
+        <div id="preview-jobs-list" class="list-box"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: COURSES & RMS CITIES -->
+    <section id="tab-filters" class="tab-panel">
+      <div class="card">
+        <div class="card-header-row">
+          <div>
+            <h2>1. Cidades de Salvador &amp; RMS + Modalidade</h2>
+            <p class="hint">Selecione as cidades da Região Metropolitana de Salvador onde você e seus amigos aceitam estagiar.</p>
+          </div>
+          <div class="actions" style="margin: 0;">
+            <button id="btn-rms-salvador" class="btn btn-secondary btn-sm" type="button">Só Salvador</button>
+            <button id="btn-rms-main" class="btn btn-secondary btn-sm" type="button">RMS Principal (6)</button>
+            <button id="btn-rms-all" class="btn btn-secondary btn-sm" type="button">Toda RMS (13)</button>
+          </div>
+        </div>
+
+        <div id="rms-cities-grid" class="check-grid" style="margin: 14px 0;"></div>
+
+        <div class="channels-box" style="display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 12px;">
+          <label class="checkbox">
+            <input id="flt-include-remote" type="checkbox" checked />
+            <span>Incluir vagas <strong>100% Remoto / Home Office</strong></span>
+          </label>
+          <label class="checkbox">
+            <input id="flt-include-hybrid" type="checkbox" checked />
+            <span>Incluir vagas <strong>Híbridas</strong> na RMS</span>
+          </label>
+        </div>
+
+        <div class="grid-2-tight">
+          <label class="field">
+            <span>Outras cidades extras (separadas por vírgula, opcional)</span>
+            <input id="flt-custom-cities" type="text" placeholder="Ex: Feira de Santana, Alagoinhas" />
+          </label>
+          <label class="field">
+            <span>Palavras-chave extras obrigatórias/adicionais (vírgula, opcional)</span>
+            <input id="flt-extra-keywords" type="text" placeholder="Ex: python, react, power bi" />
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Palavras bloqueadas / ignoradas (separadas por vírgula)</span>
+          <input id="flt-exclude-keywords" type="text" placeholder="Ex: jovem aprendiz, menor aprendiz, sênior" />
+        </label>
+      </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <div>
+            <h2>2. Catálogo de Cursos (Salvador — Públicas &amp; Privadas)</h2>
+            <p class="hint">Os 7 cursos iniciais já vêm pré-marcados. Marque outros cursos caso mais amigos entrem na lista (<strong id="courses-selected-count">0</strong> selecionados).</p>
+          </div>
+          <div class="actions" style="margin: 0;">
+            <button id="btn-courses-default" class="btn btn-secondary btn-sm" type="button">⭐ Padrão (7 cursos)</button>
+            <button id="btn-courses-none" class="btn btn-ghost btn-sm" type="button">Desmarcar Todos</button>
+          </div>
+        </div>
+
+        <div class="grid-2-tight" style="margin: 12px 0;">
+          <input id="course-filter-input" type="text" placeholder="Pesquisar curso (ex: Direito, ADS, Enfermagem, Civil)..." />
+          <select id="course-level-filter">
+            <option value="all">Todos os níveis (Superior, Tecnólogo, Técnico)</option>
+            <option value="superior">Bacharelado / Licenciatura</option>
+            <option value="tecnologo">Tecnólogo</option>
+            <option value="tecnico">Técnico</option>
+          </select>
+        </div>
+
+        <div id="courses-catalog"></div>
+
+        <hr class="sep" />
+        <h3>Cursos Personalizados (opcional)</h3>
+        <div class="grid-3-tight">
+          <input id="custom-course-name" type="text" placeholder="Nome do curso (ex: Oceanografia)" />
+          <input id="custom-course-keywords" type="text" placeholder="Palavras-chave separadas por vírgula" />
+          <button id="btn-add-custom-course" class="btn btn-secondary" type="button">➕ Adicionar</button>
+        </div>
+        <div id="custom-courses-list" class="list-box"></div>
+
+        <div class="actions" style="margin-top: 18px;">
+          <button id="btn-save-filters" class="btn btn-primary">💾 Salvar Cursos &amp; Cidades da RMS</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SOURCES & SCHEDULER -->
+    <section id="tab-sources" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Agendamento Automático (Padrão: 1h em 1h)</h2>
+          <label class="checkbox">
+            <input id="src-scheduler-enabled" type="checkbox" checked />
+            <span><strong>Ativar busca automática periódica</strong></span>
+          </label>
+
+          <label class="field">
+            <span>Intervalo entre buscas (minutos)</span>
+            <input id="src-interval-min" type="number" min="5" max="1440" value="60" />
+          </label>
+
+          <label class="checkbox">
+            <input id="src-active-hours-enabled" type="checkbox" checked />
+            <span>Buscar apenas em horário comercial/estendido (fuso Salvador)</span>
+          </label>
+
+          <div class="grid-2-tight">
+            <label class="field">
+              <span>Hora inicial (0–23)</span>
+              <input id="src-active-start" type="number" min="0" max="23" value="7" />
+            </label>
+            <label class="field">
+              <span>Hora final (0–23)</span>
+              <input id="src-active-end" type="number" min="0" max="23" value="22" />
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Plataformas de Vagas</h2>
+
+          <label class="checkbox">
+            <input id="src-gupy-enabled" type="checkbox" checked />
+            <span><strong>Gupy</strong> (<code>portal.gupy.io</code> — Bahia + Remoto)</span>
+          </label>
+          <label class="field">
+            <span>Máx. páginas por busca (Gupy)</span>
+            <input id="src-gupy-pages" type="number" min="1" max="8" value="4" />
+          </label>
+
+          <label class="checkbox">
+            <input id="src-ciee-enabled" type="checkbox" checked />
+            <span><strong>CIEE</strong> (Vitrine pública por município da RMS)</span>
+          </label>
+          <label class="field">
+            <span>Máx. páginas por cidade (CIEE)</span>
+            <input id="src-ciee-pages" type="number" min="1" max="4" value="2" />
+          </label>
+
+          <label class="checkbox">
+            <input id="src-nube-enabled" type="checkbox" checked />
+            <span><strong>Nube</strong> (Estágios filtrados para BA/RMS + Remoto)</span>
+          </label>
+          <div class="grid-2-tight">
+            <label class="field">
+              <span>Máx. lotes (Nube, 500/lote)</span>
+              <input id="src-nube-pages" type="number" min="1" max="8" value="4" />
+            </label>
+            <label class="checkbox" style="margin-top: 24px;">
+              <input id="src-nube-details" type="checkbox" checked />
+              <span>Buscar detalhes/cursos na Nube</span>
+            </label>
+          </div>
+
+          <label class="checkbox">
+            <input id="src-linkedin-enabled" type="checkbox" checked />
+            <span><strong>LinkedIn</strong> (Busca pública Guest com pausa automática se limitar)</span>
+          </label>
+          <div class="grid-2-tight">
+            <label class="field">
+              <span>Máx. páginas (LinkedIn)</span>
+              <input id="src-linkedin-pages" type="number" min="1" max="3" value="2" />
+            </label>
+            <label class="checkbox" style="margin-top: 24px;">
+              <input id="src-linkedin-details" type="checkbox" checked />
+              <span>Ler descrição das novas</span>
+            </label>
+          </div>
+
+          <label class="checkbox" style="margin-top: 12px;">
+            <input id="src-superestagios-enabled" type="checkbox" checked />
+            <span><strong>Super Estágios</strong> (<code>superestagios.com.br/vagas/salvador</code>)</span>
+          </label>
+          <div class="grid-2-tight">
+            <label class="checkbox">
+              <input id="src-superestagios-superior" type="checkbox" checked />
+              <span>Somente Nível Superior (<code>?nivel=superior</code>)</span>
+            </label>
+            <label class="checkbox">
+              <input id="src-superestagios-details" type="checkbox" checked />
+              <span>Ler detalhes/benefícios das novas</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Alertas de Vaga via E-mail IMAP (Opcional — ótimo para LinkedIn / CIEE)</h2>
+        <p class="hint">Configure os Alertas de Vaga por e-mail no LinkedIn para Salvador/RMS e conecte aqui uma conta IMAP (ex.: Gmail com Senha de App) para nunca depender de scraping no LinkedIn.</p>
+
+        <label class="checkbox">
+          <input id="src-email-enabled" type="checkbox" />
+          <span><strong>Ativar leitura de alertas por E-mail (IMAP)</strong></span>
+        </label>
+
+        <div class="grid-2-tight">
+          <label class="field">
+            <span>Host IMAP</span>
+            <input id="src-email-host" type="text" placeholder="imap.gmail.com" />
+          </label>
+          <label class="field">
+            <span>Porta</span>
+            <input id="src-email-port" type="number" value="993" />
+          </label>
+        </div>
+
+        <div class="grid-2-tight">
+          <label class="field">
+            <span>E-mail / Usuário</span>
+            <input id="src-email-user" type="text" placeholder="seuemail@gmail.com" />
+          </label>
+          <label class="field">
+            <span>Senha / Senha de App</span>
+            <input id="src-email-pass" type="password" placeholder="Senha de App" />
+          </label>
+        </div>
+
+        <div class="actions">
+          <button id="btn-save-sources" class="btn btn-primary">💾 Salvar Fontes &amp; Agendamento</button>
+          <button id="btn-test-email" class="btn btn-secondary" type="button">🔌 Testar Conexão IMAP</button>
+        </div>
+        <p id="src-email-pass-hint" class="hint"></p>
+      </div>
+    </section>
+
+    <!-- TAB 4: WHATSAPP -->
+    <section id="tab-whatsapp" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Conexão WhatsApp (Baileys)</h2>
+          <p id="wa-status-text" class="status-line">Status: Desconectado</p>
+          <p id="wa-error-text" class="alert-warn hidden"></p>
+
+          <div class="actions">
+            <button id="btn-wa-connect" class="btn btn-primary">📱 Conectar / Gerar QR Code</button>
+            <button id="btn-wa-disconnect" class="btn btn-secondary">Pausar Conexão</button>
+            <button id="btn-wa-logout" class="btn btn-danger">Trocar Número (Logout)</button>
+          </div>
+
+          <div id="wa-qr-container" class="qr-box hidden">
+            <p>Abra o WhatsApp no celular &gt; <strong>Dispositivos conectados</strong> &gt; <strong>Conectar dispositivo</strong>:</p>
+            <img id="wa-qr-img" alt="QR Code do WhatsApp" />
+          </div>
+
+          <label class="field" style="margin-top: 14px;">
+            <span>Números autorizados para comandos (opcional, com DDI/DDD)</span>
+            <input id="wa-admins" type="text" placeholder="Ex: 5571999998888, 71988887777" />
+          </label>
+          <p class="hint">O próprio número conectado no bot sempre pode usar <code>!help</code> / <code>/help</code>. Adicione outros números aqui se for mandar comandos de outro celular.</p>
+          <div class="actions" style="margin-top: 8px;">
+            <button id="btn-save-wa-config" class="btn btn-secondary">💾 Salvar Números Admin</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header-row">
+            <h2>Grupos do WhatsApp (Destino)</h2>
+            <button id="btn-wa-sync" class="btn btn-secondary">🔄 Atualizar Grupos</button>
+          </div>
+          <p class="hint">Marque os grupos que devem receber as vagas de estágio encontradas.</p>
+          <div id="wa-groups-list" class="list-box"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: TELEGRAM -->
+    <section id="tab-telegram" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Configuração do Bot Telegram</h2>
+          <p class="hint">Crie um bot no <code>@BotFather</code> para pegar o token. Envie <code>/start</code> para o bot para descobrir seu ID numérico.</p>
+
+          <label class="field">
+            <span>Bot Token</span>
+            <input id="tg-token" type="password" placeholder="123456:ABC..." />
+          </label>
+
+          <label class="field">
+            <span>IDs dos Administradores (separados por vírgula)</span>
+            <input id="tg-admins" type="text" placeholder="Ex: 123456789" />
+          </label>
+
+          <p id="tg-status-text" class="status-line">Status: Desconectado</p>
+          <p id="tg-error-text" class="alert-warn hidden"></p>
+
+          <div class="actions">
+            <button id="btn-save-tg" class="btn btn-primary">💾 Salvar &amp; Conectar Bot</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Canais / Grupos do Telegram (Destino)</h2>
+          <p class="hint">Adicione o bot como admin no canal/grupo (ou envie <code>/vincular</code> dentro do grupo).</p>
+
+          <div class="grid-3-tight">
+            <input id="tg-target-chatid" type="text" placeholder="@canal ou -1001234567890" />
+            <input id="tg-target-name" type="text" placeholder="Nome exibido" />
+            <button id="btn-add-tg-target" class="btn btn-primary">➕ Adicionar</button>
+          </div>
+
+          <div id="tg-targets-list" class="list-box"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: MONITOR -->
+    <section id="tab-monitor" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Monitor de Canais / Grupos de Vagas</h2>
+          <p class="hint">Monitora canais do Telegram ou grupos do WhatsApp que postam vagas e reposta automaticamente o que bater com seus filtros de curso e cidade.</p>
+
+          <label class="checkbox">
+            <input id="mon-enabled" type="checkbox" />
+            <span><strong>Ativar monitoramento de canais/grupos</strong></span>
+          </label>
+
+          <label class="checkbox">
+            <input id="mon-filter-courses" type="checkbox" checked />
+            <span>Filtrar posts recebidos pelos cursos e cidades (RMS) marcados</span>
+          </label>
+
+          <label class="checkbox">
+            <input id="mon-strip-mentions" type="checkbox" checked />
+            <span>Remover @menções e links de convite do canal de origem</span>
+          </label>
+
+          <label class="field">
+            <span>Rodapé opcional nos reposts</span>
+            <input id="mon-footer" type="text" placeholder="Ex: 🎓 Vagas de Estágio Salvador & RMS" />
+          </label>
+
+          <label class="field">
+            <span>Ignorar mensagens contendo palavras (vírgula)</span>
+            <input id="mon-ignore" type="text" placeholder="Ex: sorteio, curso pago, mentoria" />
+          </label>
+
+          <div class="actions">
+            <button id="btn-save-monitor" class="btn btn-primary">💾 Salvar Opções do Monitor</button>
+          </div>
+
+          <div id="mon-stats-box" class="alert-info">
+            Processadas: 0 • Repostadas: 0 • Ignoradas: 0
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Userbot Telegram (Ler Canais de Terceiros)</h2>
+          <p class="hint">Pegue <code>API ID</code> e <code>API Hash</code> em <code>my.telegram.org/apps</code> para monitorar canais onde você não é admin.</p>
+          <p id="ub-status-text" class="status-line">Status: Desconectado</p>
+          <p id="ub-error-text" class="alert-warn hidden"></p>
+
+          <div class="grid-2-tight">
+            <label class="field">
+              <span>API ID</span>
+              <input id="ub-api-id" type="text" placeholder="Ex: 12345678" />
+            </label>
+            <label class="field">
+              <span>API Hash</span>
+              <input id="ub-api-hash" type="password" placeholder="32 caracteres" />
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Telefone Telegram (+55...)</span>
+            <input id="ub-phone" type="text" placeholder="+5571999999999" />
+          </label>
+
+          <div class="actions">
+            <button id="btn-ub-login" class="btn btn-primary">📲 Conectar / Enviar Código</button>
+            <button id="btn-ub-disconnect" class="btn btn-secondary">Pausar</button>
+            <button id="btn-ub-logout" class="btn btn-danger">Sair</button>
+          </div>
+
+          <div id="ub-code-box" class="grid-2-tight hidden" style="margin-top: 12px;">
+            <input id="ub-code" type="text" placeholder="Código recebido" />
+            <button id="btn-ub-submit-code" class="btn btn-success">Confirmar Código</button>
+          </div>
+
+          <div id="ub-password-box" class="grid-2-tight hidden" style="margin-top: 12px;">
+            <input id="ub-password" type="password" placeholder="Senha 2FA" />
+            <button id="btn-ub-submit-password" class="btn btn-success">Confirmar 2FA</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header-row">
+            <h2>Canais/Grupos Monitorados (Telegram)</h2>
+            <button id="btn-mon-tg-sync" class="btn btn-secondary">🔄 Listar Meus Canais</button>
+          </div>
+          <div class="grid-3-tight">
+            <input id="mon-tg-ident" type="text" placeholder="@canal_origem ou -100..." />
+            <input id="mon-tg-name" type="text" placeholder="Nome (opcional)" />
+            <button id="btn-mon-tg-add" class="btn btn-primary">➕ Adicionar</button>
+          </div>
+          <div id="mon-tg-list" class="list-box"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header-row">
+            <h2>Grupos Monitorados (WhatsApp)</h2>
+            <button id="btn-mon-wa-sync" class="btn btn-secondary">🔄 Atualizar Grupos</button>
+          </div>
+          <p class="hint">Grupos marcados como destino no WhatsApp são ignorados automaticamente como origem para evitar loop.</p>
+          <div id="mon-wa-list" class="list-box"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 7: HISTORY & TEMPLATE -->
+    <section id="tab-history" class="tab-panel">
+      <div class="card">
+        <div class="card-header-row">
+          <div>
+            <h2>📊 Resumo Diário &amp; Semanal de Vagas Postadas</h2>
+            <p class="hint" id="digest-last-info">Envia automaticamente o consolidado por curso, cidade e plataforma no Telegram e WhatsApp (horário de Salvador).</p>
+          </div>
+          <div class="actions" style="margin: 0;">
+            <button id="btn-digest-preview-daily" class="btn btn-secondary btn-sm" type="button">👁️ Prévia Diária</button>
+            <button id="btn-digest-preview-weekly" class="btn btn-secondary btn-sm" type="button">👁️ Prévia Semanal</button>
+            <button id="btn-digest-send-daily" class="btn btn-primary btn-sm" type="button">🚀 Enviar Diário</button>
+            <button id="btn-digest-send-weekly" class="btn btn-success btn-sm" type="button">📅 Enviar Semanal</button>
+          </div>
+        </div>
+
+        <div class="grid-2-tight" style="margin-top: 12px;">
+          <div>
+            <label class="checkbox">
+              <input id="dig-daily-enabled" type="checkbox" checked />
+              <span>Enviar resumo diário automaticamente</span>
+            </label>
+            <label class="field">
+              <span>Hora do resumo diário (0–23 Salvador)</span>
+              <input id="dig-daily-hour" type="number" min="0" max="23" value="20" />
+            </label>
+          </div>
+          <div>
+            <label class="checkbox">
+              <input id="dig-weekly-enabled" type="checkbox" checked />
+              <span>Enviar resumo semanal automaticamente</span>
+            </label>
+            <div class="grid-2-tight">
+              <label class="field">
+                <span>Dia semanal</span>
+                <select id="dig-weekly-day">
+                  <option value="0">Domingo</option>
+                  <option value="1">Segunda-feira</option>
+                  <option value="2">Terça-feira</option>
+                  <option value="3">Quarta-feira</option>
+                  <option value="4">Quinta-feira</option>
+                  <option value="5">Sexta-feira</option>
+                  <option value="6">Sábado</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Hora semanal (0–23)</span>
+                <input id="dig-weekly-hour" type="number" min="0" max="23" value="19" />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="actions" style="align-items: center;">
+          <label class="checkbox" style="margin: 0 12px 0 0;">
+            <input id="dig-include-highlights" type="checkbox" checked />
+            <span>Incluir links em destaque</span>
+          </label>
+          <label class="checkbox" style="margin: 0 12px 0 0;">
+            <input id="dig-send-zero" type="checkbox" />
+            <span>Enviar mesmo se 0 vagas</span>
+          </label>
+          <button id="btn-save-digest" class="btn btn-primary btn-sm" type="button">💾 Salvar Resumo</button>
+        </div>
+
+        <pre id="digest-preview-box" style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px;white-space:pre-wrap;word-break:break-word;margin:12px 0 0;font-family:inherit;font-size:0.88rem;max-height:280px;overflow:auto;">Clique em "Prévia Diária" ou "Prévia Semanal" para visualizar o resumo.</pre>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>Template &amp; Regras de Disparo</h2>
+          <p class="hint">Variáveis: <code>{{titulo}}</code>, <code>{{cursos}}</code>, <code>{{empresa}}</code>, <code>{{local}}</code>, <code>{{modalidade}}</code>, <code>{{bolsa}}</code>, <code>{{beneficios}}</code>, <code>{{horario}}</code>, <code>{{resumo}}</code>, <code>{{fonte}}</code>, <code>{{link}}</code>.</p>
+
+          <label class="field">
+            <span>Template da mensagem</span>
+            <textarea id="disp-template" rows="10"></textarea>
+          </label>
+
+          <div class="grid-2-tight">
+            <label class="field">
+              <span>Delay mínimo WhatsApp (ms)</span>
+              <input id="disp-delay-min" type="number" min="0" value="3000" />
+            </label>
+            <label class="field">
+              <span>Delay máximo WhatsApp (ms)</span>
+              <input id="disp-delay-max" type="number" min="0" value="7000" />
+            </label>
+          </div>
+
+          <div class="grid-3-tight">
+            <label class="field">
+              <span>Retenção Dedup (dias)</span>
+              <input id="disp-dedup-days" type="number" min="1" max="365" value="45" />
+            </label>
+            <label class="field">
+              <span>Máx. vagas por ciclo</span>
+              <input id="disp-max-cycle" type="number" min="1" max="100" value="15" />
+            </label>
+            <label class="field">
+              <span>Texto do link Telegram (opcional)</span>
+              <input id="disp-tg-label" type="text" placeholder="Ex: Ver Vaga" />
+            </label>
+          </div>
+
+          <label class="checkbox">
+            <input id="disp-show-missing-bolsa" type="checkbox" checked />
+            <span>Exibir "Não informada na vaga" quando a empresa não divulgar a bolsa</span>
+          </label>
+
+          <label class="checkbox">
+            <input id="disp-sending-paused" type="checkbox" />
+            <span>Parar envio de mensagens (pausa disparos automáticos, monitor e lotes)</span>
+          </label>
+
+          <div class="actions">
+            <button id="btn-save-dispatch" class="btn btn-primary">💾 Salvar Template &amp; Opções</button>
+            <button id="btn-clear-seen" class="btn btn-danger">🗑️ Limpar Cache Dedup</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Histórico de Vagas Enviadas</h2>
+          <div id="history-list" class="list-box"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 8: RUNTIME & LOGS -->
+    <section id="tab-runtime" class="tab-panel">
+      <div class="card">
+        <div class="card-header-row">
+          <div>
+            <h2>🌐 Painel Online (Configurar de Qualquer Lugar — R$ 0)</h2>
+            <p class="hint">Exponha este painel de forma segura fora do Wi-Fi de casa via Cloudflare Tunnel gratuito (<code>pkg install cloudflared</code> no Termux) ou acesse o link direto pelo comando <code>!painel</code> / <code>/painel</code>.</p>
+          </div>
+          <div class="actions" style="margin: 0;">
+            <span id="tunnel-status-badge" class="pill pill-muted">Túnel: Desligado</span>
+            <button id="btn-tunnel-start" class="btn btn-primary btn-sm" type="button">🌐 Ligar Link Online</button>
+            <button id="btn-tunnel-stop" class="btn btn-secondary btn-sm" type="button">🔌 Desligar</button>
+          </div>
+        </div>
+
+        <p id="tunnel-url-box" class="alert-info hidden" style="margin:10px 0;"></p>
+        <p id="tunnel-error-box" class="alert-warn hidden" style="margin:10px 0;"></p>
+
+        <div class="grid-2-tight" style="margin-top: 10px;">
+          <label class="field">
+            <span>Senha do Painel Online (recomendado fora de casa)</span>
+            <input id="web-panel-password" type="password" placeholder="Deixe vazio para manter a senha atual" />
+          </label>
+          <label class="field">
+            <span>Token do Cloudflare Tunnel fixo (opcional — vazio usa link grátis automático)</span>
+            <input id="web-cf-token" type="password" placeholder="Opcional: token do Cloudflare Zero Trust" />
+          </label>
+        </div>
+
+        <div class="grid-2-tight">
+          <label class="field">
+            <span>URL fixa externa (opcional, se usar domínio próprio ou Tailscale Funnel)</span>
+            <input id="web-public-url" type="text" placeholder="Ex: https://estagios.seudominio.com" />
+          </label>
+          <label class="checkbox" style="margin-top: 26px;">
+            <input id="web-tunnel-autostart" type="checkbox" />
+            <span>Ligar túnel online automaticamente ao iniciar o bot</span>
+          </label>
+        </div>
+
+        <div class="actions">
+          <button id="btn-save-web" class="btn btn-primary btn-sm" type="button">💾 Salvar Configurações de Acesso Online</button>
+          <button id="btn-copy-tunnel-url" class="btn btn-secondary btn-sm hidden" type="button">📋 Copiar Link Online</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <div>
+            <h2>Status do Processo em Tempo Real</h2>
+            <p class="hint" id="rt-env-info">Carregando informações do servidor...</p>
+          </div>
+          <div class="actions" style="margin: 0;">
+            <span id="rt-stream-badge" class="pill pill-muted">Stream: Conectando...</span>
+            <button id="btn-rt-restart" class="btn btn-danger btn-sm" type="button">🔄 Reiniciar Bot</button>
+          </div>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <span class="metric-label">Status &amp; PID</span>
+            <strong id="rt-status-pid" class="metric-value">—</strong>
+            <span id="rt-pm2-meta" class="metric-sub">—</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Tempo Online (Uptime)</span>
+            <strong id="rt-uptime" class="metric-value">—</strong>
+            <span id="rt-restarts" class="metric-sub">Reinícios: 0</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">CPU do Processo</span>
+            <strong id="rt-cpu" class="metric-value">—</strong>
+            <span id="rt-platform" class="metric-sub">—</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Memória do Bot</span>
+            <strong id="rt-mem" class="metric-value">—</strong>
+            <span id="rt-heap" class="metric-sub">—</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">RAM do Aparelho / Host</span>
+            <strong id="rt-host-ram" class="metric-value">—</strong>
+            <span id="rt-host-ram-mb" class="metric-sub">—</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Monitor / Varreduras</span>
+            <strong id="rt-mon-counts" class="metric-value">0 / 0</strong>
+            <span id="rt-next-scan" class="metric-sub">Próxima: —</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <div>
+            <h2>Console de Logs ao Vivo</h2>
+            <p class="hint">Exibe varreduras em Gupy, CIEE, Nube, LinkedIn, envios e monitor em tempo real.</p>
+          </div>
+          <div class="actions" style="margin: 0;">
+            <button id="btn-rt-scroll" class="btn btn-secondary btn-sm" type="button">⏸️ Pausar rolagem</button>
+            <button id="btn-rt-copy" class="btn btn-secondary btn-sm" type="button">📋 Copiar</button>
+            <button id="btn-rt-clear" class="btn btn-danger btn-sm" type="button">🗑️ Limpar</button>
+          </div>
+        </div>
+
+        <div class="grid-2-tight" style="margin: 12px 0;">
+          <input id="rt-log-filter" type="text" placeholder="Filtrar logs (ex: Gupy, CIEE, Nube, ERROR)..." />
+          <select id="rt-log-level">
+            <option value="all">Todos os níveis (INFO, WARN, ERROR)</option>
+            <option value="warn">Apenas Avisos e Erros</option>
+            <option value="error">Apenas Erros</option>
+          </select>
+        </div>
+
+        <div id="rt-log-terminal" class="log-terminal" role="log" aria-live="polite">
+          <div class="log-empty">Aguardando eventos do processo...</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="auth-overlay" class="hidden" style="position:fixed;inset:0;background:rgba(2,6,23,.92);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px;">
+    <div class="card" style="max-width:400px;width:100%;">
+      <h2>🔒 Painel Protegido</h2>
+      <p class="hint">Digite a senha configurada em <code>PANEL_PASSWORD</code> para acessar o EstágioBot.</p>
+      <label class="field">
+        <span>Senha do Painel</span>
+        <input id="auth-password-input" type="password" placeholder="Digite a senha..." />
+      </label>
+      <p id="auth-error" class="alert-warn hidden"></p>
+      <div class="actions">
+        <button id="btn-auth-login" class="btn btn-primary" type="button">Entrar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

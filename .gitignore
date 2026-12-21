@@ -1,0 +1,11 @@
+node_modules/
+dist/
+data/
+*.tar.gz
+*.log
+*.tmp
+.env
+.env.*
+!.env.example
+auth_info*/
+wa-auth/
