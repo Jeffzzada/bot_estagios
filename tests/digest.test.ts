@@ -9,7 +9,11 @@ import type { TelegramUserbotService } from '../src/channels/telegram-userbot.js
 import type { TelegramService } from '../src/channels/telegram.js';
 import type { WhatsAppService } from '../src/channels/whatsapp.js';
 import { ConfigStore } from '../src/config/store.js';
-import { DigestService, getSalvadorCalendarInfo } from '../src/services/digest.js';
+import {
+  DigestService,
+  getSalvadorCalendarInfo,
+  normalizeDigestLocation,
+} from '../src/services/digest.js';
 import { JobDispatcher } from '../src/services/dispatcher.js';
 import { MonitorService } from '../src/services/monitor.js';
 import type { JobScannerService } from '../src/services/scanner.js';
@@ -63,6 +67,25 @@ async function invokeExpress(
     });
   });
 }
+
+test('normalizeDigestLocation unifies city variants across all sources', () => {
+  const variants = [
+    'Salvador - BA',
+    'Salvador - Bahia',
+    'Salvador, BA',
+    'Salvador | BA',
+    'Salvador/BA',
+    'Salvador/BA (Pituba)',
+    'SALVADOR - BA',
+  ];
+  for (const label of variants) {
+    assert.equal(normalizeDigestLocation({ modality: 'presencial', locationLabel: label }), 'Salvador - BA');
+  }
+  assert.equal(normalizeDigestLocation({ modality: 'presencial', locationLabel: 'SIMÕES FILHO/BA' }), 'Simões Filho - BA');
+  assert.equal(normalizeDigestLocation({ modality: 'presencial', locationLabel: 'Camaçari - Bahia' }), 'Camaçari - BA');
+  assert.equal(normalizeDigestLocation({ modality: 'presencial', locationLabel: 'Lauro de Freitas - BA' }), 'Lauro de Freitas - BA');
+  assert.equal(normalizeDigestLocation({ modality: 'remoto', locationLabel: 'Remoto (São Paulo - SP)' }), 'Remoto');
+});
 
 test('DigestService builds accurate daily & weekly reports and avoids duplicate scheduled sends', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bot-estagios-digest-'));

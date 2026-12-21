@@ -1,10 +1,11 @@
+import { RMS_CITIES } from '../config/presets.js';
 import type { ConfigStore } from '../config/store.js';
 import type { DeliveryRecord, DigestState, JobHistoryItem } from '../config/types.js';
 import { politeDelay } from '../sources/http.js';
 import type { TelegramJobSender, WhatsAppJobSender } from './dispatcher.js';
 import { escapeTelegramHtml } from './formatter.js';
 import { emitRuntimeLog } from './runtime-monitor.js';
-import { truncateText } from './text-utils.js';
+import { hasWholePhrase, normalizeText, truncateText } from './text-utils.js';
 
 export type DigestPeriod = 'daily' | 'weekly' | 'monthly';
 
@@ -96,6 +97,33 @@ export function getSalvadorCalendarInfo(date = new Date()): SalvadorCalendarInfo
   const weekKey = `${isoYear}-W${String(weekNo).padStart(2, '0')}`;
 
   return { dateKey, weekKey, monthKey, dayOfMonth: day, weekday, hour };
+}
+
+export function normalizeDigestLocation(
+  item: Pick<JobHistoryItem, 'modality' | 'locationLabel'>,
+): string {
+  const raw = (item.locationLabel || '').replace(/\s*\([^)]+\)\s*$/, '').trim();
+  const norm = normalizeText(raw);
+
+  if (
+    item.modality === 'remoto' ||
+    /\b(?:remoto|home office|100% remoto|teletrabalho)\b/.test(norm)
+  ) {
+    return 'Remoto';
+  }
+
+  for (const city of RMS_CITIES) {
+    const aliases = [city.name, ...city.aliases];
+    if (aliases.some((alias) => hasWholePhrase(norm, normalizeText(alias)))) {
+      return `${city.name} - BA`;
+    }
+  }
+
+  if (!raw) return 'Bahia';
+  return raw
+    .replace(/\s*(?:[-–|/]|,)\s*(?:bahia|ba)\s*$/i, ' - BA')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function sortBuckets(counts: Map<string, number>, limit = 10): DigestBucket[] {
@@ -190,10 +218,7 @@ export class DigestService {
         courseCounts.set(c, (courseCounts.get(c) ?? 0) + 1);
       }
 
-      const loc =
-        item.modality === 'remoto'
-          ? 'Remoto'
-          : (item.locationLabel || 'Bahia').replace(/\s*\([^)]+\)\s*$/, '').trim() || 'Bahia';
+      const loc = normalizeDigestLocation(item);
       locationCounts.set(loc, (locationCounts.get(loc) ?? 0) + 1);
     }
 
