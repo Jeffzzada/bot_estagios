@@ -810,6 +810,9 @@ function hydrateFormsOnce(state) {
   $('disp-tg-label').value = d.telegramLinkLabel || '';
   $('disp-show-missing-bolsa').checked = d.showMissingCompensation !== false;
   $('disp-sending-paused').checked = Boolean(d.sendingPaused);
+  if ($('disp-manual-keywords')) {
+    $('disp-manual-keywords').value = (d.manualKeywords || []).join(', ');
+  }
 
   const dig = state.config.digest || {};
   $('dig-daily-enabled').checked = dig.dailyEnabled !== false;
@@ -1312,6 +1315,7 @@ $('btn-save-dispatch').addEventListener('click', async () => {
         maxJobsPerCycle: Number($('disp-max-cycle').value),
         showMissingCompensation: $('disp-show-missing-bolsa').checked,
         sendingPaused: $('disp-sending-paused').checked,
+        manualKeywords: splitCsv($('disp-manual-keywords')?.value || ''),
         telegramLinkLabel: $('disp-tg-label').value.trim(),
       }),
     });
@@ -1325,6 +1329,20 @@ $('btn-clear-seen').addEventListener('click', async () => {
   try {
     await api('/api/search/seen/clear', { method: 'POST' });
     showToast('Cache de vagas vistas limpo!');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('btn-save-manual-keywords')?.addEventListener('click', async () => {
+  try {
+    await api('/api/config/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({
+        manualKeywords: splitCsv($('disp-manual-keywords')?.value || ''),
+      }),
+    });
+    showToast('Palavras-chave de registro manual salvas!');
   } catch (err) {
     showToast(err.message);
   }

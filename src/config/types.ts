@@ -115,6 +115,7 @@ export interface DispatchSettings {
   maxJobsPerCycle: number;
   showMissingCompensation?: boolean;
   sendingPaused?: boolean;
+  manualKeywords?: string[];
   telegramLinkLabel: string;
   template: string;
 }

@@ -164,6 +164,23 @@ export interface ParsedManualJob {
   matchedCourses: string[];
 }
 
+const EXPLICIT_MANUAL_TAG_REGEX = /(?:^|\s)#(?:est[aá]gios?|vagas?|manual)\b/i;
+
+function matchesConfiguredManualKeywords(rawText: string, store: ConfigStore): boolean {
+  const configured = store.getConfig().dispatch.manualKeywords ?? [];
+  if (configured.length === 0) return false;
+  const normText = normalizeText(rawText);
+  return configured.some((kw) => {
+    const clean = kw.trim();
+    if (!clean) return false;
+    if (clean.startsWith('#')) {
+      const tag = normalizeText(clean.slice(1));
+      return tag ? new RegExp(`(?:^|\\s)#${tag}(?:$|[^a-z0-9])`, 'i').test(normText) : false;
+    }
+    return hasWholePhrase(normText, normalizeText(clean));
+  });
+}
+
 export function parseManualJobMessage(
   rawText: string,
   store: ConfigStore,
@@ -174,12 +191,18 @@ export function parseManualJobMessage(
   if (BOT_MESSAGE_PREFIX_REGEX.test(text)) return null;
 
   const urls = extractExternalUrls(text, extraUrls);
-  if (urls.length === 0) return null;
+  const primaryUrl = urls[0] ?? '';
+  const hasExplicitTag = EXPLICIT_MANUAL_TAG_REGEX.test(text);
+  const hasKeywordSignal =
+    JOB_SIGNAL_REGEX.test(text) || matchesConfiguredManualKeywords(text, store);
+  const hasCareerUrl = primaryUrl ? CAREER_URL_HINT_REGEX.test(primaryUrl) : false;
 
-  const primaryUrl = urls[0];
-  const hasJobSignal = JOB_SIGNAL_REGEX.test(text);
-  const hasCareerUrl = CAREER_URL_HINT_REGEX.test(primaryUrl);
-  if (!hasJobSignal && !hasCareerUrl) return null;
+  if (primaryUrl) {
+    if (!hasKeywordSignal && !hasCareerUrl) return null;
+  } else {
+    // Without a link, require an explicit hashtag (#estagio / #vaga / #manual) so normal chat is ignored
+    if (!hasExplicitTag) return null;
+  }
 
   const company = extractManualCompany(text, primaryUrl);
   const title = extractManualTitle(text, primaryUrl, company);
@@ -187,7 +210,8 @@ export function parseManualJobMessage(
   const meta = extractJobMetadataFromText(text);
   const matchedCourses = detectManualCourses(text, store);
 
-  const hash = createHash('sha1').update(normalizeText(primaryUrl)).digest('hex').slice(0, 16);
+  const hashSeed = primaryUrl ? normalizeText(primaryUrl) : normalizeText(text);
+  const hash = createHash('sha1').update(hashSeed).digest('hex').slice(0, 16);
 
   return {
     jobKey: `manual:${hash}`,

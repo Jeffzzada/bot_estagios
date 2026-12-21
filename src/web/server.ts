@@ -706,6 +706,9 @@ export class WebDashboardServer {
                 : current.showMissingCompensation,
             sendingPaused:
               body.sendingPaused !== undefined ? Boolean(body.sendingPaused) : current.sendingPaused,
+            manualKeywords: Array.isArray(body.manualKeywords)
+              ? [...new Set(body.manualKeywords.map((k) => String(k).trim()).filter(Boolean))]
+              : current.manualKeywords,
             telegramLinkLabel:
               body.telegramLinkLabel !== undefined
                 ? String(body.telegramLinkLabel)

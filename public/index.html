@@ -631,6 +631,15 @@
           </label>
         </div>
         <label class="field">
+          <span>Palavras-chave para detectar vagas manuais (separadas por vírgula)</span>
+          <input id="disp-manual-keywords" type="text" placeholder="estágio, estágios, programa de estágio, programa de estágios, #estagio, #vaga, #manual" />
+        </label>
+        <p class="hint" style="margin-top: -6px;">Com link: basta ter qualquer uma dessas palavras (ou link de vaga). Sem link: use <code>#estagio</code>, <code>#vaga</code> ou <code>#manual</code> na mensagem para forçar o registro.</p>
+        <div class="actions" style="margin-bottom: 12px;">
+          <button id="btn-save-manual-keywords" class="btn btn-secondary btn-sm" type="button">💾 Salvar Palavras-chave</button>
+        </div>
+
+        <label class="field">
           <span>Mensagens antigas ou conversa exportada</span>
           <textarea id="imp-raw-text" rows="5" placeholder="Cole aqui as vagas antigas (com o link) ou a conversa exportada do WhatsApp (Sem mídia)..."></textarea>
         </label>

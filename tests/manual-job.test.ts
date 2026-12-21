@@ -33,6 +33,42 @@ test('manual job parser detects dedicated corporate links (Vivo) and ignores cas
     assert.ok(parsed.matchedCourses.includes('Engenharia de Controle e Automação'));
     assert.equal(parsed.url, 'https://carreiras.vivo.com.br/estagio-salvador-2026');
 
+    // Custom manual keywords and explicit hashtags
+    const currentDispatch = store.getConfig().dispatch;
+    await store.updateConfig({
+      dispatch: {
+        ...currentDispatch,
+        manualKeywords: [...(currentDispatch.manualKeywords ?? []), 'processo vivo'],
+      },
+    });
+    const byCustomKw = parseManualJobMessage(
+      'Inscrições abertas para o processo vivo em Salvador: https://empresa.example.com/iniciar',
+      store,
+    );
+    assert.ok(byCustomKw);
+    assert.equal(byCustomKw.url, 'https://empresa.example.com/iniciar');
+
+    const byPlural = parseManualJobMessage(
+      'Programa de Estágios 2027 aberto: https://empresa.example.com/prog',
+      store,
+    );
+    assert.ok(byPlural);
+
+    // Without a link, explicit hashtag (#estagio / #vaga / #manual) forces recording
+    const tagOnly = parseManualJobMessage(
+      'Estágio em Farmácia Salvador (mandar currículo no RH) #estagio',
+      store,
+    );
+    assert.ok(tagOnly);
+    assert.equal(tagOnly.url, '');
+    assert.ok(tagOnly.matchedCourses.includes('Farmácia'));
+
+    // Without link and without hashtag, casual mention is ignored
+    assert.equal(
+      parseManualJobMessage('Alguém se inscreveu no programa de estágios da Vivo?', store),
+      null,
+    );
+
     // Casual conversation and links without job context must be ignored
     assert.equal(parseManualJobMessage('Bom dia pessoal, tudo bem?', store), null);
     assert.equal(parseManualJobMessage('Olha esse vídeo https://youtube.com/watch?v=abc', store), null);
