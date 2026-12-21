@@ -23,6 +23,7 @@ import {
   runFilteredBatchSend,
 } from '../services/filter-commands.js';
 import { resolveActiveCityRules, resolveActiveCourseRules } from '../services/matcher.js';
+import { recordManualJobIfDetected } from '../services/manual-job.js';
 import type { MonitorService } from '../services/monitor.js';
 import { emitRuntimeLog } from '../services/runtime-monitor.js';
 import type { JobScannerService } from '../services/scanner.js';
@@ -402,16 +403,18 @@ export class WhatsAppService implements WhatsAppJobSender {
     if (!this.sock || this.status !== 'connected') {
       throw new Error('WhatsApp não está conectado.');
     }
-    await this.sock.sendMessage(jid, { text: job.whatsappText });
+    const sent = await this.sock.sendMessage(jid, { text: job.whatsappText });
+    this.rememberBoundedId(this.sentBotMessageIds, sent?.key?.id);
   }
 
   async sendTestMessage(jid: string): Promise<void> {
     if (!this.sock || this.status !== 'connected') {
       throw new Error('WhatsApp não está conectado.');
     }
-    await this.sock.sendMessage(jid, {
+    const sent = await this.sock.sendMessage(jid, {
       text: '✅ *Teste de conexão*\nEste grupo do WhatsApp está pronto para receber vagas de estágio!',
     });
+    this.rememberBoundedId(this.sentBotMessageIds, sent?.key?.id);
   }
 
   private scheduleReconnect(): void {
@@ -539,13 +542,25 @@ export class WhatsAppService implements WhatsAppJobSender {
       return;
     }
 
+    const targetGroup = config.whatsapp.targets.find((t) => t.enabled && t.jid === remoteJid);
+    if (targetGroup) {
+      if (upsertType === 'append' && !isMessageTimestampRecent(msg.messageTimestamp, Date.now(), 90)) {
+        return;
+      }
+      await recordManualJobIfDetected({
+        store: this.store,
+        channel: 'whatsapp',
+        targetId: targetGroup.jid,
+        targetName: targetGroup.name,
+        rawText,
+        onStateChange: this.onStateChange,
+      });
+      return;
+    }
+
     if (msg.key.fromMe || upsertType !== 'notify' || !this.monitor) return;
 
     if (!config.monitor.enabled) return;
-
-    if (config.whatsapp.targets.some((t) => t.enabled && t.jid === remoteJid)) {
-      return;
-    }
 
     const matchedSource = config.monitor.whatsappSources.find(
       (src) => src.enabled && src.jid === remoteJid,
@@ -696,7 +711,11 @@ export class WhatsAppService implements WhatsAppJobSender {
         await this.sendCommandReply(remoteJid, '❌ Serviço de resumo ainda não inicializado.');
         return;
       }
-      const period: DigestPeriod = /seman/i.test(rawText) ? 'weekly' : 'daily';
+      const period: DigestPeriod = /mens|m[eê]s/i.test(rawText)
+        ? 'monthly'
+        : /seman/i.test(rawText)
+          ? 'weekly'
+          : 'daily';
       const report = this.digest.buildDigestReport(period);
       await this.sendCommandReply(remoteJid, report.whatsappText);
       return;

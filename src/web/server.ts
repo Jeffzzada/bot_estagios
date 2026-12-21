@@ -692,7 +692,7 @@ export class WebDashboardServer {
       res.json({ ok: true, sendingPaused: false, config: this.deps.store.getConfig() });
     });
 
-    // Digest (Daily & Weekly summaries)
+    // Digest (Daily, Weekly & Monthly summaries)
     this.app.post('/api/config/digest', async (req: Request, res: Response) => {
       try {
         const body = (req.body ?? {}) as Partial<AppConfig['digest']>;
@@ -701,6 +701,8 @@ export class WebDashboardServer {
           Math.max(0, Math.min(23, Number.isFinite(Number(v)) ? Number(v) : fb));
         const clampDay = (v: unknown, fb: number) =>
           Math.max(0, Math.min(6, Number.isFinite(Number(v)) ? Number(v) : fb));
+        const clampMonthDay = (v: unknown, fb: number) =>
+          Math.max(1, Math.min(28, Number.isFinite(Number(v)) ? Number(v) : fb));
 
         const updated = await this.deps.store.updateConfig({
           digest: {
@@ -709,6 +711,9 @@ export class WebDashboardServer {
             weeklyEnabled: body.weeklyEnabled ?? current.weeklyEnabled,
             weeklyDay: clampDay(body.weeklyDay, current.weeklyDay),
             weeklyHour: clampHour(body.weeklyHour, current.weeklyHour),
+            monthlyEnabled: body.monthlyEnabled ?? current.monthlyEnabled ?? true,
+            monthlyDay: clampMonthDay(body.monthlyDay, current.monthlyDay ?? 1),
+            monthlyHour: clampHour(body.monthlyHour, current.monthlyHour ?? 19),
             sendEvenIfZero: body.sendEvenIfZero ?? current.sendEvenIfZero,
             includeHighlights: body.includeHighlights ?? current.includeHighlights,
             maxHighlights: Math.max(
@@ -718,15 +723,16 @@ export class WebDashboardServer {
           },
         });
         this.notifyStateChanged();
-        res.json({ ok: true, config: updated });
+        res.json({ ok: true, config: this.sanitizeConfigForClient(updated) });
       } catch (error) {
         res.status(400).json({ ok: false, error: (error as Error).message });
       }
     });
 
     this.app.get('/api/digest/preview', (req: Request, res: Response) => {
+      const q = String(req.query.period ?? '').toLowerCase();
       const period: DigestPeriod =
-        String(req.query.period ?? '').toLowerCase() === 'weekly' ? 'weekly' : 'daily';
+        q === 'monthly' ? 'monthly' : q === 'weekly' ? 'weekly' : 'daily';
       const report = this.digest.buildDigestReport(period);
       res.json({ ok: true, report });
     });
@@ -734,7 +740,8 @@ export class WebDashboardServer {
     this.app.post('/api/digest/send', async (req: Request, res: Response) => {
       try {
         const body = (req.body ?? {}) as { period?: string; force?: boolean };
-        const period: DigestPeriod = body.period === 'weekly' ? 'weekly' : 'daily';
+        const period: DigestPeriod =
+          body.period === 'monthly' ? 'monthly' : body.period === 'weekly' ? 'weekly' : 'daily';
         const result = await this.digest.sendDigest(period, {
           force: body.force ?? true,
         });

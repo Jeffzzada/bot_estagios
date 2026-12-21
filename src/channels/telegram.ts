@@ -21,6 +21,7 @@ import {
 } from '../services/filter-commands.js';
 import { decorateMatchedJob, escapeTelegramHtml } from '../services/formatter.js';
 import { buildJobKey, resolveActiveCityRules, resolveActiveCourseRules } from '../services/matcher.js';
+import { recordManualJobIfDetected } from '../services/manual-job.js';
 import { normalizeTelegramChatId, type MonitorService } from '../services/monitor.js';
 import { emitRuntimeLog } from '../services/runtime-monitor.js';
 import type { JobScannerService } from '../services/scanner.js';
@@ -501,12 +502,18 @@ export class TelegramService implements TelegramJobSender {
         return;
       }
       const arg = (ctx.message?.text ?? '').toLowerCase();
-      const period: DigestPeriod = arg.includes('seman') ? 'weekly' : 'daily';
+      const period: DigestPeriod = /mens|m[eê]s/.test(arg)
+        ? 'monthly'
+        : arg.includes('seman')
+          ? 'weekly'
+          : 'daily';
       const report = this.digest.buildDigestReport(period);
-      const otherPeriod: DigestPeriod = period === 'daily' ? 'weekly' : 'daily';
       const kb = new InlineKeyboard()
         .text('🚀 Enviar nos Grupos', `digest:send:${period}`)
-        .text(otherPeriod === 'weekly' ? '📅 Ver Semanal' : '📊 Ver Diário', `digest:view:${otherPeriod}`);
+        .row()
+        .text('📊 Diário', 'digest:view:daily')
+        .text('📅 Semanal', 'digest:view:weekly')
+        .text('🗓️ Mensal', 'digest:view:monthly');
 
       await ctx.reply(report.telegramHtml, {
         parse_mode: 'HTML',
@@ -714,31 +721,10 @@ export class TelegramService implements TelegramJobSender {
     chat: { id: number; title?: string; username?: string },
     msg: NonNullable<import('grammy').Context['msg']>,
   ): Promise<void> {
-    if (!this.monitor) return;
     const config = this.store.getConfig();
-    if (!config.monitor.enabled) return;
 
     const normalizedIncoming = normalizeTelegramChatId(chat.id);
     const chatUsername = chat.username?.toLowerCase();
-
-    const isOwnDestination = config.telegram.targets.some((t) => {
-      if (!t.enabled) return false;
-      const normTarget = normalizeTelegramChatId(t.chatId.replace(/^@/, ''));
-      return normTarget === normalizedIncoming || (chatUsername && normTarget === chatUsername);
-    });
-    if (isOwnDestination) return;
-
-    const matched = config.monitor.telegramSources.find((src) => {
-      if (!src.enabled) return false;
-      const normId = normalizeTelegramChatId(src.id);
-      const normIdent = normalizeTelegramChatId(src.identifier.replace(/^@/, ''));
-      return (
-        normId === normalizedIncoming ||
-        normIdent === normalizedIncoming ||
-        (chatUsername && normIdent === chatUsername)
-      );
-    });
-    if (!matched) return;
 
     const rawText = msg.text ?? msg.caption ?? '';
     const hiddenUrls: string[] = [];
@@ -754,6 +740,40 @@ export class TelegramService implements TelegramJobSender {
         }
       }
     }
+
+    const ownDestination = config.telegram.targets.find((t) => {
+      if (!t.enabled) return false;
+      const normTarget = normalizeTelegramChatId(t.chatId.replace(/^@/, ''));
+      return normTarget === normalizedIncoming || (chatUsername && normTarget === chatUsername);
+    });
+    if (ownDestination) {
+      if (rawText || hiddenUrls.length > 0) {
+        await recordManualJobIfDetected({
+          store: this.store,
+          channel: 'telegram',
+          targetId: ownDestination.chatId,
+          targetName: ownDestination.name,
+          rawText,
+          extraUrls: hiddenUrls,
+          onStateChange: this.onStateChange,
+        });
+      }
+      return;
+    }
+
+    if (!this.monitor || !config.monitor.enabled) return;
+
+    const matched = config.monitor.telegramSources.find((src) => {
+      if (!src.enabled) return false;
+      const normId = normalizeTelegramChatId(src.id);
+      const normIdent = normalizeTelegramChatId(src.identifier.replace(/^@/, ''));
+      return (
+        normId === normalizedIncoming ||
+        normIdent === normalizedIncoming ||
+        (chatUsername && normIdent === chatUsername)
+      );
+    });
+    if (!matched) return;
 
     if (!rawText && hiddenUrls.length === 0) return;
 
@@ -991,15 +1011,18 @@ export class TelegramService implements TelegramJobSender {
       return;
     }
     const [, action, periodRaw] = data.split(':');
-    const period: DigestPeriod = periodRaw === 'weekly' ? 'weekly' : 'daily';
+    const period: DigestPeriod =
+      periodRaw === 'monthly' ? 'monthly' : periodRaw === 'weekly' ? 'weekly' : 'daily';
 
     if (action === 'view') {
       await ctx.answerCallbackQuery().catch(() => {});
       const report = this.digest.buildDigestReport(period);
-      const otherPeriod: DigestPeriod = period === 'daily' ? 'weekly' : 'daily';
       const kb = new InlineKeyboard()
         .text('🚀 Enviar nos Grupos', `digest:send:${period}`)
-        .text(otherPeriod === 'weekly' ? '📅 Ver Semanal' : '📊 Ver Diário', `digest:view:${otherPeriod}`);
+        .row()
+        .text('📊 Diário', 'digest:view:daily')
+        .text('📅 Semanal', 'digest:view:weekly')
+        .text('🗓️ Mensal', 'digest:view:monthly');
       await ctx
         .editMessageText(report.telegramHtml, {
           parse_mode: 'HTML',

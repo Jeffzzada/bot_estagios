@@ -707,9 +707,15 @@ function renderHistoryTab(state) {
   const ds = state.digestState || {};
   const infoEl = $('digest-last-info');
   if (infoEl) {
+    const periodLabel =
+      ds.lastPeriod === 'monthly'
+        ? 'Mensal'
+        : ds.lastPeriod === 'weekly'
+          ? 'Semanal'
+          : 'Diário';
     infoEl.textContent = ds.lastSentAt
-      ? `Último resumo enviado (${ds.lastPeriod === 'weekly' ? 'Semanal' : 'Diário'}): ${formatDateTime(ds.lastSentAt)} • Último diário: ${ds.lastDailyDate || '—'} • Último semanal: ${ds.lastWeeklyKey || '—'}`
-      : 'Envia automaticamente o consolidado por curso, cidade e plataforma no Telegram e WhatsApp (horário de Salvador).';
+      ? `Último resumo (${periodLabel}): ${formatDateTime(ds.lastSentAt)} • Diário: ${ds.lastDailyDate || '—'} • Semanal: ${ds.lastWeeklyKey || '—'} • Mensal: ${ds.lastMonthlyKey || '—'}`
+      : 'Envia automaticamente o consolidado (incluindo vagas manuais postadas nos grupos) por curso, cidade e plataforma no Telegram e WhatsApp (horário de Salvador).';
   }
 
   const list = $('history-list');
@@ -811,6 +817,9 @@ function hydrateFormsOnce(state) {
   $('dig-weekly-enabled').checked = dig.weeklyEnabled !== false;
   $('dig-weekly-day').value = String(dig.weeklyDay ?? 0);
   $('dig-weekly-hour').value = dig.weeklyHour ?? 19;
+  if ($('dig-monthly-enabled')) $('dig-monthly-enabled').checked = dig.monthlyEnabled !== false;
+  if ($('dig-monthly-day')) $('dig-monthly-day').value = dig.monthlyDay ?? 1;
+  if ($('dig-monthly-hour')) $('dig-monthly-hour').value = dig.monthlyHour ?? 19;
   $('dig-include-highlights').checked = dig.includeHighlights !== false;
   $('dig-send-zero').checked = Boolean(dig.sendEvenIfZero);
 
@@ -1339,7 +1348,8 @@ async function sendDigestNow(period) {
     });
     const okCount = (res.deliveries || []).filter((d) => d.ok).length;
     $('digest-preview-box').textContent = res.report?.whatsappText || '';
-    showToast(`Resumo ${period === 'weekly' ? 'semanal' : 'diário'} enviado (${okCount} destino(s))!`);
+    const label = period === 'monthly' ? 'mensal' : period === 'weekly' ? 'semanal' : 'diário';
+    showToast(`Resumo ${label} enviado (${okCount} destino(s))!`);
   } catch (err) {
     showToast(err.message);
   }
@@ -1347,8 +1357,10 @@ async function sendDigestNow(period) {
 
 $('btn-digest-preview-daily').addEventListener('click', () => void loadDigestPreview('daily'));
 $('btn-digest-preview-weekly').addEventListener('click', () => void loadDigestPreview('weekly'));
+$('btn-digest-preview-monthly')?.addEventListener('click', () => void loadDigestPreview('monthly'));
 $('btn-digest-send-daily').addEventListener('click', () => void sendDigestNow('daily'));
 $('btn-digest-send-weekly').addEventListener('click', () => void sendDigestNow('weekly'));
+$('btn-digest-send-monthly')?.addEventListener('click', () => void sendDigestNow('monthly'));
 $('btn-save-digest').addEventListener('click', async () => {
   try {
     await api('/api/config/digest', {
@@ -1359,6 +1371,9 @@ $('btn-save-digest').addEventListener('click', async () => {
         weeklyEnabled: $('dig-weekly-enabled').checked,
         weeklyDay: Number($('dig-weekly-day').value),
         weeklyHour: Number($('dig-weekly-hour').value),
+        monthlyEnabled: $('dig-monthly-enabled')?.checked ?? true,
+        monthlyDay: Number($('dig-monthly-day')?.value || 1),
+        monthlyHour: Number($('dig-monthly-hour')?.value ?? 19),
         includeHighlights: $('dig-include-highlights').checked,
         sendEvenIfZero: $('dig-send-zero').checked,
       }),

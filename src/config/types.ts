@@ -5,7 +5,8 @@ export type JobSourceId =
   | 'linkedin'
   | 'superestagios'
   | 'email'
-  | 'monitor';
+  | 'monitor'
+  | 'manual';
 
 export type WorkModality = 'presencial' | 'hibrido' | 'remoto' | 'nao_informado';
 
@@ -155,6 +156,9 @@ export interface DigestSettings {
   weeklyEnabled: boolean;
   weeklyDay: number;
   weeklyHour: number;
+  monthlyEnabled?: boolean;
+  monthlyDay?: number;
+  monthlyHour?: number;
   sendEvenIfZero: boolean;
   includeHighlights: boolean;
   maxHighlights: number;
@@ -163,8 +167,9 @@ export interface DigestSettings {
 export interface DigestState {
   lastDailyDate?: string;
   lastWeeklyKey?: string;
+  lastMonthlyKey?: string;
   lastSentAt?: string;
-  lastPeriod?: 'daily' | 'weekly';
+  lastPeriod?: 'daily' | 'weekly' | 'monthly';
 }
 
 export interface WebRemoteSettings {

@@ -6,7 +6,7 @@ import { escapeTelegramHtml } from './formatter.js';
 import { emitRuntimeLog } from './runtime-monitor.js';
 import { truncateText } from './text-utils.js';
 
-export type DigestPeriod = 'daily' | 'weekly';
+export type DigestPeriod = 'daily' | 'weekly' | 'monthly';
 
 export interface DigestBucket {
   label: string;
@@ -29,6 +29,7 @@ export interface DigestReport {
   windowStartIso: string;
   windowEndIso: string;
   totalPosted: number;
+  manualPostedCount: number;
   telegramSentCount: number;
   whatsappSentCount: number;
   bySource: DigestBucket[];
@@ -48,6 +49,8 @@ export interface DigestSendResult {
 export interface SalvadorCalendarInfo {
   dateKey: string;
   weekKey: string;
+  monthKey: string;
+  dayOfMonth: number;
   weekday: number;
   hour: number;
 }
@@ -81,6 +84,7 @@ export function getSalvadorCalendarInfo(date = new Date()): SalvadorCalendarInfo
   const weekday = WEEKDAY_MAP[get('weekday')] ?? date.getDay();
 
   const dateKey = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const monthKey = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
 
   // ISO week calculation using Salvador calendar date in UTC to avoid host DST/TZ drift
   const utcDate = new Date(Date.UTC(year, month - 1, day));
@@ -91,7 +95,7 @@ export function getSalvadorCalendarInfo(date = new Date()): SalvadorCalendarInfo
   const weekNo = Math.ceil(((utcDate.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
   const weekKey = `${isoYear}-W${String(weekNo).padStart(2, '0')}`;
 
-  return { dateKey, weekKey, weekday, hour };
+  return { dateKey, weekKey, monthKey, dayOfMonth: day, weekday, hour };
 }
 
 function sortBuckets(counts: Map<string, number>, limit = 10): DigestBucket[] {
@@ -145,11 +149,16 @@ export class DigestService {
 
   buildDigestReport(period: DigestPeriod, now = new Date()): DigestReport {
     const cfg = this.store.getConfig().digest;
-    const windowMs = (period === 'weekly' ? 7 : 1) * 24 * 60 * 60 * 1000;
+    const windowDays = period === 'monthly' ? 30 : period === 'weekly' ? 7 : 1;
+    const windowMs = windowDays * 24 * 60 * 60 * 1000;
     const endMs = now.getTime();
     const startMs = endMs - windowMs;
     const periodLabel =
-      period === 'weekly' ? 'Resumo Semanal (últimos 7 dias)' : 'Resumo Diário (últimas 24h)';
+      period === 'monthly'
+        ? 'Resumo Mensal (últimos 30 dias)'
+        : period === 'weekly'
+          ? 'Resumo Semanal (últimos 7 dias)'
+          : 'Resumo Diário (últimas 24h)';
 
     const history = this.store.getHistory(1000);
     const postedItems: JobHistoryItem[] = history.filter((item) => {
@@ -160,11 +169,13 @@ export class DigestService {
 
     let telegramSentCount = 0;
     let whatsappSentCount = 0;
+    let manualPostedCount = 0;
     const sourceCounts = new Map<string, number>();
     const courseCounts = new Map<string, number>();
     const locationCounts = new Map<string, number>();
 
     for (const item of postedItems) {
+      if (item.source === 'manual') manualPostedCount += 1;
       for (const d of item.deliveries) {
         if (!d.ok) continue;
         if (d.channel === 'telegram') telegramSentCount += 1;
@@ -203,8 +214,12 @@ export class DigestService {
         }))
       : [];
 
-    const icon = period === 'weekly' ? '📅' : '📊';
+    const icon = period === 'monthly' ? '🗓️' : period === 'weekly' ? '📅' : '📊';
     const cal = getSalvadorCalendarInfo(now);
+    const breakdownNote =
+      manualPostedCount > 0
+        ? ` (${postedItems.length - manualPostedCount} automáticas • ${manualPostedCount} manuais)`
+        : '';
 
     let whatsappText = '';
     let telegramHtml = '';
@@ -228,7 +243,7 @@ export class DigestService {
 
       whatsappText =
         `${icon} *${periodLabel}*\n` +
-        `🎓 *Total de vagas postadas:* ${postedItems.length}\n` +
+        `🎓 *Total de vagas postadas:* ${postedItems.length}${breakdownNote}\n` +
         `📬 *Disparos:* ${telegramSentCount} no Telegram • ${whatsappSentCount} no WhatsApp\n\n` +
         `📚 *Por curso:*\n${renderBucketsText(byCourse)}\n\n` +
         `📍 *Por localidade:*\n${renderBucketsText(byLocation)}\n\n` +
@@ -250,7 +265,7 @@ export class DigestService {
 
       telegramHtml =
         `${icon} <b>${escapeTelegramHtml(periodLabel)}</b>\n` +
-        `🎓 <b>Total de vagas postadas:</b> ${postedItems.length}\n` +
+        `🎓 <b>Total de vagas postadas:</b> ${postedItems.length}${escapeTelegramHtml(breakdownNote)}\n` +
         `📬 <b>Disparos:</b> ${telegramSentCount} no Telegram • ${whatsappSentCount} no WhatsApp\n\n` +
         `📚 <b>Por curso:</b>\n${renderBucketsHtml(byCourse)}\n\n` +
         `📍 <b>Por localidade:</b>\n${renderBucketsHtml(byLocation)}\n\n` +
@@ -268,6 +283,7 @@ export class DigestService {
       windowStartIso: new Date(startMs).toISOString(),
       windowEndIso: new Date(endMs).toISOString(),
       totalPosted: postedItems.length,
+      manualPostedCount,
       telegramSentCount,
       whatsappSentCount,
       bySource,
@@ -360,7 +376,7 @@ export class DigestService {
     const okCount = deliveries.filter((d) => d.ok).length;
     emitRuntimeLog(
       'info',
-      `📊 [Resumo ${period === 'weekly' ? 'Semanal' : 'Diário'}] ${report.totalPosted} vaga(s) → ${okCount}/${deliveries.length} envios.`,
+      `📊 [Resumo ${period === 'monthly' ? 'Mensal' : period === 'weekly' ? 'Semanal' : 'Diário'}] ${report.totalPosted} vaga(s) → ${okCount}/${deliveries.length} envios.`,
     );
     this.onStateChange?.();
 
@@ -373,7 +389,11 @@ export class DigestService {
     now: Date,
   ): Promise<void> {
     await this.store.updateDigestState({
-      ...(period === 'daily' ? { lastDailyDate: cal.dateKey } : { lastWeeklyKey: cal.weekKey }),
+      ...(period === 'daily'
+        ? { lastDailyDate: cal.dateKey }
+        : period === 'weekly'
+          ? { lastWeeklyKey: cal.weekKey }
+          : { lastMonthlyKey: cal.monthKey }),
       lastSentAt: now.toISOString(),
       lastPeriod: period,
     });
@@ -382,13 +402,15 @@ export class DigestService {
   async checkAndRunDueDigests(now = new Date()): Promise<{
     ranDaily: boolean;
     ranWeekly: boolean;
+    ranMonthly: boolean;
   }> {
     if (this.runningCheck) {
-      return { ranDaily: false, ranWeekly: false };
+      return { ranDaily: false, ranWeekly: false, ranMonthly: false };
     }
     this.runningCheck = true;
     let ranDaily = false;
     let ranWeekly = false;
+    let ranMonthly = false;
 
     try {
       const cfg = this.store.getConfig().digest;
@@ -410,12 +432,26 @@ export class DigestService {
         await this.sendDigest('weekly', { now });
         ranWeekly = true;
       }
+
+      const monthlyEnabled = cfg.monthlyEnabled !== false;
+      const monthlyDay = Math.max(1, Math.min(28, Number(cfg.monthlyDay ?? 1) || 1));
+      const monthlyHour = Math.max(0, Math.min(23, Number(cfg.monthlyHour ?? 19)));
+      if (
+        monthlyEnabled &&
+        cal.dayOfMonth === monthlyDay &&
+        cal.hour >= monthlyHour &&
+        state.lastMonthlyKey !== cal.monthKey
+      ) {
+        if (ranDaily || ranWeekly) await politeDelay(1000, 1500);
+        await this.sendDigest('monthly', { now });
+        ranMonthly = true;
+      }
     } catch (error) {
       emitRuntimeLog('warn', `⚠️ [Resumo] Erro no envio automático: ${(error as Error).message}`);
     } finally {
       this.runningCheck = false;
     }
 
-    return { ranDaily, ranWeekly };
+    return { ranDaily, ranWeekly, ranMonthly };
   }
 }
