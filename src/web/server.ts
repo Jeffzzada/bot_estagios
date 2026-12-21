@@ -630,6 +630,14 @@ export class WebDashboardServer {
                 ...current.sources.superestagios,
                 ...body.sources?.superestagios,
               },
+              iel: {
+                ...current.sources.iel,
+                ...body.sources?.iel,
+                maxPagesPerCity: Math.max(
+                  1,
+                  Math.min(4, Number(body.sources?.iel?.maxPagesPerCity ?? current.sources.iel?.maxPagesPerCity) || 2),
+                ),
+              },
               email: {
                 ...current.sources.email,
                 enabled: nextEmailEnabled,

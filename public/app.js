@@ -779,6 +779,9 @@ function hydrateFormsOnce(state) {
   $('src-superestagios-enabled').checked = Boolean(s.sources.superestagios?.enabled ?? true);
   $('src-superestagios-superior').checked = Boolean(s.sources.superestagios?.higherEducationOnly ?? true);
   $('src-superestagios-details').checked = Boolean(s.sources.superestagios?.fetchDetails ?? true);
+  if ($('src-iel-enabled')) $('src-iel-enabled').checked = Boolean(s.sources.iel?.enabled ?? true);
+  if ($('src-iel-pages')) $('src-iel-pages').value = s.sources.iel?.maxPagesPerCity ?? 2;
+  if ($('src-iel-superior')) $('src-iel-superior').checked = Boolean(s.sources.iel?.higherEducationOnly ?? true);
 
   $('src-email-enabled').checked = Boolean(s.sources.email.enabled);
   $('src-email-host').value = s.sources.email.host || '';
@@ -1087,6 +1090,11 @@ $('btn-save-sources').addEventListener('click', async () => {
             enabled: $('src-superestagios-enabled').checked,
             higherEducationOnly: $('src-superestagios-superior').checked,
             fetchDetails: $('src-superestagios-details').checked,
+          },
+          iel: {
+            enabled: $('src-iel-enabled')?.checked ?? true,
+            maxPagesPerCity: Number($('src-iel-pages')?.value) || 2,
+            higherEducationOnly: $('src-iel-superior')?.checked ?? true,
           },
           email: emailPayload,
         },

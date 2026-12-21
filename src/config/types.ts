@@ -4,6 +4,7 @@ export type JobSourceId =
   | 'nube'
   | 'linkedin'
   | 'superestagios'
+  | 'iel'
   | 'email'
   | 'monitor'
   | 'manual';
@@ -44,6 +45,12 @@ export interface SuperEstagiosSourceSettings {
   fetchDetails: boolean;
 }
 
+export interface IelSourceSettings {
+  enabled: boolean;
+  maxPagesPerCity: number;
+  higherEducationOnly: boolean;
+}
+
 export interface EmailAlertsSettings {
   enabled: boolean;
   host: string;
@@ -61,6 +68,7 @@ export interface JobSourcesSettings {
   nube: NubeSourceSettings;
   linkedin: LinkedInSourceSettings;
   superestagios: SuperEstagiosSourceSettings;
+  iel: IelSourceSettings;
   email: EmailAlertsSettings;
 }
 

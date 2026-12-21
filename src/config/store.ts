@@ -69,6 +69,7 @@ export function buildDefaultConfig(env: NodeJS.ProcessEnv = process.env): AppCon
         nube: { enabled: true, maxPages: 4, fetchDetails: true },
         linkedin: { enabled: true, maxPages: 2, fetchDetails: true },
         superestagios: { enabled: true, higherEducationOnly: true, fetchDetails: true },
+        iel: { enabled: true, maxPagesPerCity: 2, higherEducationOnly: true },
         email: {
           enabled: Boolean(env.IMAP_HOST && env.IMAP_USER && env.IMAP_PASSWORD),
           host: (env.IMAP_HOST ?? '').trim(),
@@ -165,6 +166,10 @@ function mergeConfig(base: AppConfig, incoming?: Partial<AppConfig>): AppConfig 
         superestagios: {
           ...base.search.sources.superestagios,
           ...incoming.search?.sources?.superestagios,
+        },
+        iel: {
+          ...base.search.sources.iel,
+          ...incoming.search?.sources?.iel,
         },
         email: { ...base.search.sources.email, ...incoming.search?.sources?.email },
       },

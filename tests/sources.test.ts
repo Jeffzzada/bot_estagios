@@ -3,6 +3,7 @@ import test from 'node:test';
 import { mapCieeJob } from '../src/sources/ciee.js';
 import { extractJobsFromEmailText } from '../src/sources/email-alerts.js';
 import { parseGupyNextData, resolveGupyCompanyName } from '../src/sources/gupy.js';
+import { mapIelJob } from '../src/sources/iel.js';
 import { parseLinkedInSearchCards } from '../src/sources/linkedin.js';
 import {
   parseSuperEstagiosCards,
@@ -207,4 +208,59 @@ test('parseSuperEstagiosDetail extracts benefits, transport allowance, neighborh
   assert.equal(det.schedule, 'Das 13:00 até 17:00 (Vespertino - 4 horas diárias)');
   assert.match(det.requirements ?? '', /Entre o 5º e o 9º período/);
   assert.match(det.description ?? '', /Apoio em engenharia hospitalar/);
+});
+
+test('mapIelJob maps public IEL Bahia JSON payload, extracts courses/stipend, and respects higherEducationOnly', () => {
+  const gradJob = mapIelJob(
+    {
+      numeroVaga: 29014,
+      tipoVaga: 'Estágio',
+      modalidade: 'Presencial',
+      tituloVaga: 'Oportunidade na área Tecnologia da Informação',
+      cidade: 'SALVADOR',
+      empresa: 'SENAI',
+      valor: '1.078,00',
+      beneficios: 'Vale Alimentação ',
+      horario: '08:00 às 12:00 e 13:00 às 15:00',
+      atividades: 'Apoiar no desenvolvimento web.',
+      preRequisitos: 'Cursando a partir do 3º semestre.',
+      areaAtuacao: 'TI / Desenvolvimento',
+      linkVaga: 'https://candidato.ielbahia.com.br/Login/Vaga?id=29014',
+      vagaNivelCurso: [{ nivelNome: 'GRADUAÇÃO' }],
+      vagaCurso: [
+        { nomeCurso: 'ENGENHARIA DA COMPUTAÇÃO' },
+        { nomeCurso: 'ENGENHARIA DE SOFTWARE' },
+      ],
+    },
+    { higherEducationOnly: true },
+  );
+
+  assert.ok(gradJob);
+  assert.equal(gradJob.source, 'iel');
+  assert.equal(gradJob.sourceLabel, 'IEL Bahia');
+  assert.equal(gradJob.externalId, '29014');
+  assert.equal(gradJob.company, 'SENAI');
+  assert.equal(gradJob.city, 'Salvador');
+  assert.equal(gradJob.state, 'BA');
+  assert.equal(gradJob.locationLabel, 'Salvador - BA');
+  assert.equal(gradJob.modality, 'presencial');
+  assert.match(gradJob.stipend ?? '', /1\.078,00/);
+  assert.equal(gradJob.benefits, 'Vale Alimentação');
+  assert.match(gradJob.requirements ?? '', /Cursos: ENGENHARIA DA COMPUTAÇÃO, ENGENHARIA DE SOFTWARE/);
+
+  const techRaw = {
+    numeroVaga: 29011,
+    tipoVaga: 'Estágio',
+    tituloVaga: 'Oportunidade Administrativa',
+    cidade: 'SALVADOR',
+    empresa: 'Confidencial',
+    valor: 'A combinar',
+    vagaNivelCurso: [{ nivelNome: 'TÉCNICO' }],
+    vagaCurso: [{ nomeCurso: 'TÉCNICO EM ADMINISTRAÇÃO' }],
+  };
+  assert.equal(mapIelJob(techRaw, { higherEducationOnly: true }), null);
+  const techAllowed = mapIelJob(techRaw, { higherEducationOnly: false });
+  assert.ok(techAllowed);
+  assert.equal(techAllowed.company, '');
+  assert.equal(techAllowed.stipend, undefined);
 });

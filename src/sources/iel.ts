@@ -1,0 +1,265 @@
+import { RMS_CITIES } from '../config/presets.js';
+import type { ScrapedJob, SearchSettings, WorkModality } from '../config/types.js';
+import { extractJobMetadataFromText } from '../services/compensation.js';
+import { formatBrlCurrency, normalizeText } from '../services/text-utils.js';
+import { politeDelay } from './http.js';
+
+const IEL_API_URL =
+  'https://www.ielbahia.com.br/wp-content/themes/astra-child/controllers/getVagas.php';
+const IEL_PORTAL_URL = 'https://www.ielbahia.com.br/portal-de-vagas/';
+
+export interface IelCourseEntry {
+  nomeCurso?: string | null;
+  semestreMinimo?: number | null;
+}
+
+export interface IelLevelEntry {
+  nivelNome?: string | null;
+}
+
+export interface IelJobRaw {
+  numeroVaga?: number | string;
+  codigoVaga?: string | null;
+  tipoVaga?: string | null;
+  modalidade?: string | null;
+  tituloVaga?: string | null;
+  cargo?: string | null;
+  cidade?: string | null;
+  empresa?: string | null;
+  confidencial?: string | null;
+  atividades?: string | null;
+  preRequisitos?: string | null;
+  requisitos?: string | null;
+  beneficios?: string | null;
+  linkVaga?: string | null;
+  dataAtivacao?: string | null;
+  dataFinal?: string | null;
+  valor?: string | null;
+  horario?: string | null;
+  areaAtuacao?: string | null;
+  vagaNivelCurso?: IelLevelEntry[] | null;
+  vagaCurso?: IelCourseEntry[] | null;
+}
+
+interface IelApiResponse {
+  status?: string | boolean | number;
+  data?: {
+    totalRegistros?: number;
+    vagas?: IelJobRaw[];
+  };
+}
+
+function titleCaseCity(raw: string): string {
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  if (cleaned !== cleaned.toUpperCase()) return cleaned;
+  const lowercaseWords = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+  return cleaned
+    .toLowerCase()
+    .split(' ')
+    .map((word, idx) =>
+      idx > 0 && lowercaseWords.has(word)
+        ? word
+        : word.charAt(0).toUpperCase() + word.slice(1),
+    )
+    .join(' ');
+}
+
+function mapIelModality(raw?: string | null): WorkModality {
+  const norm = normalizeText(raw ?? '');
+  if (/\b(remoto|home office|teletrabalho|distancia)\b/.test(norm)) return 'remoto';
+  if (/\bhibrido\b/.test(norm)) return 'hibrido';
+  if (/\bpresencial\b/.test(norm)) return 'presencial';
+  return 'nao_informado';
+}
+
+function formatIelStipend(raw?: string | null): string | undefined {
+  const cleaned = (raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || /a\s*combinar|n[aã]o\s*informad|sem\s*bolsa/i.test(cleaned)) {
+    return undefined;
+  }
+  const normalizedNum = cleaned
+    .replace(/R\$/gi, '')
+    .replace(/\s+/g, '')
+    .replace(/\./g, '')
+    .replace(',', '.');
+  const parsed = Number.parseFloat(normalizedNum);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return formatBrlCurrency(parsed);
+  }
+  return undefined;
+}
+
+function cleanIelCompany(raw: IelJobRaw): string {
+  if (String(raw.confidencial ?? '').toUpperCase() === 'S') return '';
+  const name = (raw.empresa ?? '').replace(/\s+/g, ' ').trim();
+  if (!name || /^confidencial$/i.test(name) || /^empresa\s+confidencial$/i.test(name)) {
+    return '';
+  }
+  return name;
+}
+
+function isHigherEducationEligible(levels: string[]): boolean {
+  if (levels.length === 0) return true;
+  return levels.some((lvl) =>
+    /\b(graduacao|superior|tecnologo|bacharelado|licenciatura)\b/.test(normalizeText(lvl)),
+  );
+}
+
+export function mapIelJob(
+  raw: IelJobRaw,
+  options?: { higherEducationOnly?: boolean },
+): ScrapedJob | null {
+  const id = String(raw.numeroVaga ?? raw.codigoVaga ?? '').trim();
+  if (!id) return null;
+
+  const tipoNorm = normalizeText(raw.tipoVaga ?? 'estagio');
+  if (tipoNorm && !tipoNorm.includes('estagio')) {
+    return null;
+  }
+
+  const levels = [
+    ...new Set(
+      (raw.vagaNivelCurso ?? [])
+        .map((l) => (l.nivelNome ?? '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean),
+    ),
+  ];
+
+  if ((options?.higherEducationOnly ?? true) && !isHigherEducationEligible(levels)) {
+    return null;
+  }
+
+  const rawTitle = (raw.tituloVaga ?? raw.cargo ?? raw.areaAtuacao ?? '').replace(/\s+/g, ' ').trim();
+  const title = rawTitle
+    ? /\b(?:est[aá]gio|oportunidade)\b/i.test(rawTitle)
+      ? rawTitle
+      : `Estágio — ${rawTitle}`
+    : `Estágio IEL #${id}`;
+
+  const city = titleCaseCity(raw.cidade ?? '');
+  const state = 'BA';
+  const modality = mapIelModality(raw.modalidade);
+  const locationLabel =
+    modality === 'remoto'
+      ? city
+        ? `Remoto (${city} - BA)`
+        : 'Remoto'
+      : city
+        ? `${city} - BA`
+        : 'Bahia';
+
+  const courses = [
+    ...new Set(
+      (raw.vagaCurso ?? [])
+        .map((c) => (c.nomeCurso ?? '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean),
+    ),
+  ];
+
+  const reqParts: string[] = [];
+  if (courses.length > 0) reqParts.push(`Cursos: ${courses.join(', ')}`);
+  if (levels.length > 0) reqParts.push(`Nível: ${levels.join(', ')}`);
+  if (raw.preRequisitos?.trim()) reqParts.push(raw.preRequisitos.trim());
+  if (raw.requisitos?.trim()) reqParts.push(raw.requisitos.trim());
+  const requirements = reqParts.join(' • ') || undefined;
+
+  const descParts = [
+    raw.areaAtuacao ? `Área: ${raw.areaAtuacao.trim()}` : '',
+    raw.atividades?.trim() ?? '',
+  ].filter(Boolean);
+  const description = descParts.join(' • ') || undefined;
+
+  const fallbackMeta = extractJobMetadataFromText(`${description ?? ''}\n${requirements ?? ''}`);
+  const benefits = raw.beneficios?.replace(/\s+/g, ' ').trim() || fallbackMeta.benefits;
+  const schedule = raw.horario?.replace(/\s+/g, ' ').trim() || fallbackMeta.schedule;
+  const stipend = formatIelStipend(raw.valor) ?? fallbackMeta.stipend;
+  const url =
+    raw.linkVaga?.trim() || `https://candidato.ielbahia.com.br/Login/Vaga?id=${encodeURIComponent(id)}`;
+
+  return {
+    source: 'iel',
+    sourceLabel: 'IEL Bahia',
+    externalId: id,
+    title,
+    company: cleanIelCompany(raw),
+    city,
+    state,
+    locationLabel,
+    modality,
+    stipend,
+    benefits,
+    schedule,
+    description,
+    requirements,
+    url,
+    publishedAt: raw.dataAtivacao ?? undefined,
+    deadlineAt: raw.dataFinal ?? undefined,
+  };
+}
+
+function resolveIelCities(search: SearchSettings): string[] {
+  const enabledSet = new Set(search.enabledCityIds);
+  const names = RMS_CITIES.filter((c) => enabledSet.has(c.id)).map((c) => c.name);
+  for (const custom of search.customCities) {
+    const trimmed = custom.trim();
+    if (trimmed) names.push(trimmed);
+  }
+  return names.length > 0 ? [...new Set(names)] : ['Salvador'];
+}
+
+export async function scanIel(search: SearchSettings): Promise<ScrapedJob[]> {
+  const cfg = search.sources.iel;
+  if (!cfg?.enabled) return [];
+
+  const cities = resolveIelCities(search);
+  const maxPages = Math.max(1, Math.min(cfg.maxPagesPerCity || 2, 4));
+  const pageSize = 30;
+  const deduped = new Map<string, ScrapedJob>();
+
+  for (const city of cities) {
+    for (let page = 1; page <= maxPages; page += 1) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 18_000);
+      try {
+        const res = await fetch(IEL_API_URL, {
+          method: 'POST',
+          headers: {
+            'user-agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'content-type': 'application/json',
+            referer: IEL_PORTAL_URL,
+          },
+          body: JSON.stringify({
+            tipoVaga: 'Estágio',
+            cidade: city,
+            tamanhoPagina: pageSize,
+            pagina: page,
+          }),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          throw new Error(`IEL Bahia HTTP ${res.status} (${city})`);
+        }
+        const json = (await res.json()) as IelApiResponse;
+        const vagas = Array.isArray(json.data?.vagas) ? json.data.vagas : [];
+        const total = Number(json.data?.totalRegistros ?? vagas.length);
+
+        for (const raw of vagas) {
+          const mapped = mapIelJob(raw, { higherEducationOnly: cfg.higherEducationOnly });
+          if (mapped) deduped.set(mapped.externalId, mapped);
+        }
+
+        if (vagas.length === 0 || page * pageSize >= total) {
+          break;
+        }
+        await politeDelay(250, 500);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    await politeDelay(200, 450);
+  }
+
+  return [...deduped.values()];
+}

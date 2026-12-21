@@ -560,6 +560,8 @@ const PLATFORM_TOKENS: Record<string, JobSourceId> = {
   superestagios: 'superestagios',
   super: 'superestagios',
   se: 'superestagios',
+  iel: 'iel',
+  ielbahia: 'iel',
   email: 'email',
 };
 
@@ -816,7 +818,7 @@ export function buildBotHelpText(channel: 'telegram' | 'whatsapp'): string {
     return (
       `🎓 <b>EstágioBot (Salvador &amp; RMS) — Central de Ajuda</b>\n\n` +
       `<b>🔎 Busca &amp; Envio:</b>\n` +
-      `/buscar — Faz uma varredura imediata em Gupy, CIEE, Nube, Super Estágios e LinkedIn\n` +
+      `/buscar — Faz uma varredura imediata em Gupy, CIEE, Nube, Super Estágios, IEL Bahia e LinkedIn\n` +
       `/mandar &lt;cursos&gt; — Envia <b>somente no WhatsApp</b> só os cursos pedidos (ex: <code>/mandar ads, farmacia</code>, <code>/mandar ads gupy</code>, <code>/mandar forcar ads</code>)\n` +
       `/enviar &lt;curso/plataforma&gt; — Dispara vagas filtradas em todos os canais (aceita <code>whatsapp</code>, <code>ads, contabeis</code>, <code>forcar</code>)\n` +
       `/resumo — Gera prévia do resumo (<code>diario</code>, <code>semanal</code> ou <code>mensal</code>)\n\n` +
@@ -852,7 +854,7 @@ export function buildBotHelpText(channel: 'telegram' | 'whatsapp'): string {
     `• \`!mandar ads gupy\` | \`!mandar aqui ads\` | \`!mandar forcar ads\`\n` +
     `• \`!curso somente ads, farmacia\` — Deixa o filtro automático só nesses cursos\n\n` +
     `*🔎 Busca & Outros Envios:*\n` +
-    `• \`!buscar\` — Varredura imediata em Gupy, CIEE, Nube, Super Estágios e LinkedIn\n` +
+    `• \`!buscar\` — Varredura imediata em Gupy, CIEE, Nube, Super Estágios, IEL Bahia e LinkedIn\n` +
     `• \`!enviar <curso/plataforma>\` — Dispara em todos os canais ativos\n` +
     `• \`!resumo\` — Resumo diário (ou \`!resumo semanal\` / \`!resumo mensal\`)\n` +
     `• \`!lerhistorico\` — Puxa mensagens antigas do grupo para registrar vagas manuais\n\n` +

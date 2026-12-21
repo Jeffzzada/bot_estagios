@@ -91,6 +91,7 @@
               <option value="ciee">CIEE</option>
               <option value="nube">Nube</option>
               <option value="superestagios">Super Estágios</option>
+              <option value="iel">IEL Bahia</option>
               <option value="linkedin">LinkedIn</option>
               <option value="email">Alertas E-mail</option>
             </select>
@@ -291,6 +292,21 @@
             <label class="checkbox">
               <input id="src-superestagios-details" type="checkbox" checked />
               <span>Ler detalhes/benefícios das novas</span>
+            </label>
+          </div>
+
+          <label class="checkbox" style="margin-top: 12px;">
+            <input id="src-iel-enabled" type="checkbox" checked />
+            <span><strong>IEL Bahia</strong> (<code>ielbahia.com.br/portal-de-vagas</code> — público, sem login)</span>
+          </label>
+          <div class="grid-2-tight">
+            <label class="field">
+              <span>Máx. páginas por cidade (IEL)</span>
+              <input id="src-iel-pages" type="number" min="1" max="4" value="2" />
+            </label>
+            <label class="checkbox" style="margin-top: 24px;">
+              <input id="src-iel-superior" type="checkbox" checked />
+              <span>Somente Nível Superior / Graduação</span>
             </label>
           </div>
         </div>

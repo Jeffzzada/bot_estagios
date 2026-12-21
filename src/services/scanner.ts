@@ -10,6 +10,7 @@ import type {
 import { scanCiee } from '../sources/ciee.js';
 import { scanEmailAlerts } from '../sources/email-alerts.js';
 import { scanGupy } from '../sources/gupy.js';
+import { scanIel } from '../sources/iel.js';
 import { scanLinkedIn } from '../sources/linkedin.js';
 import { scanNube } from '../sources/nube.js';
 import { scanSuperEstagios } from '../sources/superestagios.js';
@@ -49,6 +50,7 @@ export interface SourceRunners {
     isSeen: (id: string) => boolean,
   ) => Promise<{ jobs: ScrapedJob[]; warning?: string }>;
   superestagios: (search: SearchSettings, isSeen: (id: string) => boolean) => Promise<ScrapedJob[]>;
+  iel: (search: SearchSettings) => Promise<ScrapedJob[]>;
   email: (search: SearchSettings) => Promise<ScrapedJob[]>;
 }
 
@@ -58,6 +60,7 @@ const DEFAULT_RUNNERS: SourceRunners = {
   nube: scanNube,
   linkedin: scanLinkedIn,
   superestagios: scanSuperEstagios,
+  iel: scanIel,
   email: scanEmailAlerts,
 };
 
@@ -246,6 +249,12 @@ export class JobScannerService {
             this.store.isJobSeen(`superestagios:${extId}`, config.dispatch.dedupRetentionDays),
           ),
         }),
+      },
+      {
+        id: 'iel',
+        label: 'IEL Bahia',
+        enabled: effectiveSearch.sources.iel.enabled,
+        run: async () => ({ jobs: await this.runners.iel(effectiveSearch) }),
       },
       {
         id: 'email',
