@@ -270,7 +270,7 @@ function renderPreviewJobs() {
               <strong>Local:</strong> ${esc(j.locationLabel)} (${esc(j.modality)})
               ${j.schedule ? ` • <strong>Horário:</strong> ${esc(j.schedule)}` : ''}<br/>
               <strong>💰 Bolsa:</strong> ${bolsaText} • <strong>🎁 Benefícios:</strong> ${benefText}
-              <br/><a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.url)}</a>
+              <br/>${/^https?:\/\//i.test(j.url || '') ? `<a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.url)}</a>` : `<span>🔗 ${esc(j.url || '')}</span>`}
               <pre id="msg-prev-${idx}" class="hidden" style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:8px;margin-top:8px;white-space:pre-wrap;color:var(--text);font-family:inherit;font-size:0.83rem;">${esc(j.whatsappText || '')}</pre>
             </div>
           </div>
@@ -736,7 +736,7 @@ function renderHistoryTab(state) {
             <div class="list-item-sub">
               ${formatDateTime(h.createdAt)} • Cursos: ${esc((h.matchedCourses || []).join(', '))}<br/>
               ${esc(h.locationLabel)} • Envios: ${ok}/${tot}<br/>
-              <a href="${esc(h.url)}" target="_blank" rel="noopener noreferrer">${esc(h.url)}</a>
+              ${/^https?:\/\//i.test(h.url || '') ? `<a href="${esc(h.url)}" target="_blank" rel="noopener noreferrer">${esc(h.url)}</a>` : `<span>🔗 ${esc(h.url || '')}</span>`}
             </div>
           </div>
         </div>
@@ -818,6 +818,15 @@ function hydrateFormsOnce(state) {
   $('disp-sending-paused').checked = Boolean(d.sendingPaused);
   if ($('disp-manual-keywords')) {
     $('disp-manual-keywords').value = (d.manualKeywords || []).join(', ');
+  }
+  if ($('disp-ocr-gemini-key')) $('disp-ocr-gemini-key').value = '';
+  if ($('disp-ocr-gemini-model')) {
+    $('disp-ocr-gemini-model').value = d.ocr?.geminiModel || 'gemini-2.5-flash';
+  }
+  if ($('disp-ocr-status')) {
+    $('disp-ocr-status').textContent = d.ocr?.hasGeminiApiKey
+      ? '✅ Chave Gemini Vision configurada (leitura de imagens ativa).'
+      : 'ℹ️ Sem chave Gemini salva — usará tesseract local no Termux se instalado.';
   }
 
   const dig = state.config.digest || {};
@@ -1333,8 +1342,13 @@ $('btn-save-dispatch').addEventListener('click', async () => {
         sendingPaused: $('disp-sending-paused').checked,
         manualKeywords: splitCsv($('disp-manual-keywords')?.value || ''),
         telegramLinkLabel: $('disp-tg-label').value.trim(),
+        ocr: {
+          geminiApiKey: $('disp-ocr-gemini-key')?.value.trim() || undefined,
+          geminiModel: $('disp-ocr-gemini-model')?.value.trim() || undefined,
+        },
       }),
     });
+    if ($('disp-ocr-gemini-key')) $('disp-ocr-gemini-key').value = '';
     showToast('Template e opções de disparo salvos!');
   } catch (err) {
     showToast(err.message);

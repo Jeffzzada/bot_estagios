@@ -88,18 +88,47 @@ function inferCompanyFromUrl(urlStr: string): string {
 
 function cleanLine(raw: string): string {
   return raw
-    .replace(/^[\s🎓🏢📍💰🎁🕒📝🔗•\-*]+/u, '')
+    .replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\uFE0F\s🎓🏢📍💰🎁🕒📝🔗📢🚨⚡🔥📌✅•\-*]+/u, '')
     .replace(/[*_~`]+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
+const GENERIC_OPENER_LINE_REGEX =
+  /^(?:(?:aten[cç][aã]o|ol[aá]|oi|bom\s+dia|boa\s+tarde|boa\s+noite|pessoal|galera|rede)[\s,!.:-]*|(?:estamos\s+contratando|venha\s+fazer\s+parte(?:\s+do\s+nosso\s+time)?|temos\s+vagas?|vagas?\s+(?:abertas?|dispon[ií]veis?|urgentes?)|oportunidades?(?:\s+de\s+est[aá]gio)?|nova\s+vaga|vaga\s+de\s+est[aá]gio|vaga\s+em\s+aberto)[\s!.:-]*)$/i;
+
+const METADATA_FIELD_LINE_REGEX =
+  /^(?:empresa|contratante|institui[cç][aã]o|local(?:iza[cç][aã]o)?|cidade|modalidade|bolsa(?:\s*aux[ií]lio)?|sal[aá]rio|remunera[cç][aã]o|benef[ií]cios?|hor[aá]rio|carga\s+hor[aá]ria|jornada|turno|requisitos?|atividades?|cursos?(?:\s+aceitos)?|candidatar-?se|inscri[cç][aã]o|contato|link|acesse|e-?mail|whatsapp)\s*:/i;
+
 function extractManualTitle(text: string, primaryUrl: string, company: string): string {
+  const labeledMatch = text.match(
+    /(?:^|\n)\s*(?:[\p{Emoji_Presentation}\p{Extended_Pictographic}\uFE0F\s*-]*)?(?:t[ií]tulo|vaga|cargo)\s*:\s*([^\n]{3,120})/iu,
+  );
+  if (labeledMatch?.[1]) {
+    const cleanedLabel = cleanLine(labeledMatch[1]);
+    if (cleanedLabel.length >= 3 && !GENERIC_OPENER_LINE_REGEX.test(cleanedLabel)) {
+      return truncateText(cleanedLabel, 120);
+    }
+  }
+
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
 
+  // First pass: skip generic opener greetings/hype lines, hashtag-only lines, and labeled metadata lines
+  for (const line of lines) {
+    const withoutUrls = line.replace(URL_REGEX, '').trim();
+    const cleaned = cleanLine(withoutUrls);
+    if (cleaned.length < 4) continue;
+    if (/^(?:#\S+\s*)+$/.test(cleaned)) continue;
+    if (GENERIC_OPENER_LINE_REGEX.test(cleaned)) continue;
+    if (METADATA_FIELD_LINE_REGEX.test(cleaned)) continue;
+    if (/^(?:link|acesse|candidatar-?se|inscri[cç][oõ]es)\s*:?$/i.test(cleaned)) continue;
+    return truncateText(cleaned, 120);
+  }
+
+  // Fallback pass: accept any non-trivial first line
   for (const line of lines) {
     const withoutUrls = line.replace(URL_REGEX, '').trim();
     const cleaned = cleanLine(withoutUrls);
@@ -114,11 +143,172 @@ function extractManualTitle(text: string, primaryUrl: string, company: string): 
 }
 
 function extractManualCompany(text: string, primaryUrl: string): string {
-  const match = text.match(/(?:^|\n)\s*(?:🏢\s*)?\*?empresa\s*:\*?\s*([^\n]{2,80})/i);
+  const match = text.match(
+    /(?:^|\n)\s*(?:🏢\s*)?\*?(?:empresa|contratante|institui[cç][aã]o)\s*:\*?\s*([^\n]{2,80})/i,
+  );
   if (match) {
     return cleanLine(match[1]);
   }
   return inferCompanyFromUrl(primaryUrl);
+}
+
+export interface ExtractedApplicationContacts {
+  emails: string[];
+  emailSubject?: string;
+  whatsapps: Array<{ display: string; url: string }>;
+  explicitInstruction?: string;
+}
+
+function formatBrPhoneDisplay(ddd: string, part1: string, part2: string): string {
+  return `(${ddd}) ${part1}-${part2}`;
+}
+
+export function extractApplicationContactsFromText(rawText: string): ExtractedApplicationContacts {
+  const emails = [
+    ...new Set(
+      (rawText.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? []).map((e) =>
+        e.replace(/[.,;:!?)]+$/, '').trim().toLowerCase(),
+      ),
+    ),
+  ];
+
+  let emailSubject: string | undefined;
+  const subjectMatch = rawText.match(
+    /(?:(?:com\s+(?:o\s+)?|no\s+|colocar\s+no\s+|t[ií]tulo\s*(?:do\s+e-?mail)?\s*)?assunto)\s*(?:do\s+e-?mail\s*)?(?:[:\-–]|como\s*:?)\s*["“'«]?([^"”'»\n.;]{2,80})["”'»]?/i,
+  );
+  if (subjectMatch?.[1]) {
+    const cleanedSubj = subjectMatch[1].replace(/["”'».,;:!]+$/g, '').trim();
+    if (cleanedSubj.length >= 2) {
+      emailSubject = cleanedSubj;
+    }
+  }
+
+  const whatsapps: Array<{ display: string; url: string }> = [];
+  const seenWaDigits = new Set<string>();
+
+  const pushWaNumber = (digitsRaw: string, preferredUrl?: string) => {
+    let digits = digitsRaw.replace(/\D/g, '');
+    if (digits.startsWith('0') && digits.length >= 11) {
+      digits = digits.slice(1);
+    }
+    if (digits.length === 10 || digits.length === 11) {
+      digits = `55${digits}`;
+    }
+    if (digits.length < 12 || digits.length > 13 || !digits.startsWith('55')) return;
+    if (seenWaDigits.has(digits)) return;
+    seenWaDigits.add(digits);
+
+    const local = digits.slice(2);
+    const ddd = local.slice(0, 2);
+    const rest = local.slice(2);
+    const display =
+      rest.length === 9
+        ? formatBrPhoneDisplay(ddd, rest.slice(0, 5), rest.slice(5))
+        : formatBrPhoneDisplay(ddd, rest.slice(0, 4), rest.slice(4));
+    const url = preferredUrl || `https://wa.me/${digits}`;
+    whatsapps.push({ display, url });
+  };
+
+  // 1. Explicit wa.me / api.whatsapp.com links
+  const waUrlMatches =
+    rawText.match(/https?:\/\/(?:wa\.me\/[\d+]+[^\s"'<>)]*|api\.whatsapp\.com\/send\?[^\s"'<>)]*)/gi) ??
+    [];
+  for (const rawWaUrl of waUrlMatches) {
+    const cleanWaUrl = rawWaUrl.replace(/[.,;:!?)]+$/, '');
+    const waMeDigits = /wa\.me\/(\+?\d{10,15})/i.exec(cleanWaUrl)?.[1];
+    const apiPhoneDigits = /[?&]phone=(\+?\d{10,15})/i.exec(cleanWaUrl)?.[1];
+    const digits = waMeDigits || apiPhoneDigits;
+    if (digits) {
+      pushWaNumber(digits, cleanWaUrl);
+    }
+  }
+
+  // 2. Formatted Brazilian phone numbers: (71) 99999-8888, 71 9 9999-8888, +55 71 99999-8888
+  const phoneRegex = /(?:\+?55[\s.-]*)?\(?([1-9]\d)\)?[\s.-]+(9[\s.-]?\d{4}|\d{4})[\s.-]?(\d{4})\b/g;
+  for (const m of rawText.matchAll(phoneRegex)) {
+    const ddd = m[1];
+    const p1 = m[2].replace(/\D/g, '');
+    const p2 = m[3].replace(/\D/g, '');
+    pushWaNumber(`${ddd}${p1}${p2}`);
+  }
+
+  // 3. Compact 11-digit mobile right after WhatsApp/telefone keywords
+  const compactRegex =
+    /(?:whatsapp|wpp|zap|telefone|contato|fone|n[uú]mero)\s*[:\-–]?\s*(?:\+?55)?([1-9]\d)(9\d{4})(\d{4})\b/gi;
+  for (const m of rawText.matchAll(compactRegex)) {
+    pushWaNumber(`${m[1]}${m[2]}${m[3]}`);
+  }
+
+  let explicitInstruction: string | undefined;
+  const instrMatch = rawText.match(
+    /(?:^|\n)\s*(?:🔗\s*)?\*?(?:candidatar-?se|inscri[cç][aã]o|como\s+se\s+candidatar)\s*:\*?\s*([^\n]{4,160})/i,
+  );
+  if (instrMatch?.[1]) {
+    explicitInstruction = cleanLine(instrMatch[1]);
+  }
+
+  return {
+    emails,
+    emailSubject,
+    whatsapps,
+    explicitInstruction,
+  };
+}
+
+export function formatApplicationContacts(contacts: ExtractedApplicationContacts): string | undefined {
+  const parts: string[] = [];
+  if (contacts.emails.length > 0) {
+    const emailStr = contacts.emails.slice(0, 2).join(' ou ');
+    parts.push(
+      contacts.emailSubject
+        ? `E-mail: ${emailStr} (Assunto: ${contacts.emailSubject})`
+        : `E-mail: ${emailStr}`,
+    );
+  }
+  if (contacts.whatsapps.length > 0) {
+    const waStr = contacts.whatsapps
+      .slice(0, 2)
+      .map((w) => `${w.display} (${w.url})`)
+      .join(' ou ');
+    parts.push(`WhatsApp: ${waStr}`);
+  }
+  if (parts.length > 0) {
+    return parts.join(' | ');
+  }
+  return contacts.explicitInstruction || undefined;
+}
+
+function buildCleanManualSummary(userNotes: string, title: string): string | undefined {
+  const normTitle = normalizeText(title);
+  const lines = userNotes
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const kept: string[] = [];
+  for (const rawLine of lines) {
+    const cleaned = cleanLine(rawLine);
+    if (!cleaned || cleaned.length < 4) continue;
+    if (/^(?:#\S+\s*)+$/.test(cleaned)) continue;
+    if (GENERIC_OPENER_LINE_REGEX.test(cleaned)) continue;
+    if (normalizeText(cleaned) === normTitle) continue;
+    if (/^(?:t[ií]tulo|vaga|cargo|empresa|contratante|institui[cç][aã]o|local(?:iza[cç][aã]o)?|cidade|modalidade|bolsa(?:\s*aux[ií]lio)?|sal[aá]rio|remunera[cç][aã]o|benef[ií]cios?|hor[aá]rio|carga\s+hor[aá]ria|candidatar-?se|inscri[cç][aã]o|cursos?)\s*:/i.test(cleaned)) {
+      continue;
+    }
+    if (/^(?:requisitos?|atividades?)\s*:/i.test(cleaned)) {
+      const val = cleaned.replace(/^[^:]+:\s*/, '').trim();
+      if (val.length >= 4) kept.push(val);
+      continue;
+    }
+    // Strip trailing hashtags embedded at the end of a line
+    const withoutTags = cleaned.replace(/(?:\s+#[A-Za-zÀ-ÿ0-9_]+)+\s*$/g, '').trim();
+    if (withoutTags.length >= 4) {
+      kept.push(withoutTags);
+    }
+  }
+
+  const joined = kept.join(' • ').trim();
+  return joined || (userNotes.trim() || undefined);
 }
 
 function extractManualLocation(text: string): { locationLabel: string; modality: WorkModality } {
@@ -798,6 +988,7 @@ export async function buildManualMatchedJobFromInput(params: {
   urlOverride?: string;
   store: ConfigStore;
   fetchLink?: boolean;
+  sourceOrigin?: 'link' | 'text' | 'image';
 }): Promise<BuiltManualJobResult> {
   const cfg = params.store.getConfig();
   const urls = params.urlOverride ? [params.urlOverride] : extractExternalUrls(params.rawText);
@@ -830,16 +1021,53 @@ export async function buildManualMatchedJobFromInput(params: {
     }
   }
 
-  const finalUrl = scrapedPage?.url || primaryUrl || 'https://t.me';
-  const platform = detectManualPlatform(finalUrl || primaryUrl);
+  const scrapedLinkUrl = scrapedPage?.url || primaryUrl || '';
+  const contacts = extractApplicationContactsFromText(
+    [params.rawText, scrapedPage?.description, scrapedPage?.requirements].filter(Boolean).join('\n'),
+  );
+  const formattedContacts = formatApplicationContacts(contacts);
+  const isSocialPostUrl =
+    /^https?:\/\/(?:www\.|br\.)?(?:linkedin\.com\/(?:posts|feed\/update)|instagram\.com|facebook\.com|x\.com|twitter\.com)/i.test(
+      scrapedLinkUrl,
+    );
 
-  const explicitCompanyMatch = userNotes.match(/(?:^|\n)\s*(?:🏢\s*)?\*?empresa\s*:\*?\s*([^\n]{2,80})/i);
-  const explicitTitleMatch = userNotes.match(/(?:^|\n)\s*(?:🎓\s*)?\*?t[ií]tulo\s*:\*?\s*([^\n]{2,120})/i);
+  // Never fall back to "https://t.me": prefer real job URL, direct email/WhatsApp contact, or clear instruction
+  let finalApplyTarget: string;
+  if (scrapedLinkUrl && !isSocialPostUrl) {
+    finalApplyTarget = scrapedLinkUrl;
+  } else if (formattedContacts && scrapedLinkUrl && isSocialPostUrl) {
+    finalApplyTarget = `${formattedContacts} • Post: ${scrapedLinkUrl}`;
+  } else if (formattedContacts) {
+    finalApplyTarget = formattedContacts;
+  } else if (scrapedLinkUrl) {
+    finalApplyTarget = scrapedLinkUrl;
+  } else {
+    finalApplyTarget = 'Ver instruções na descrição';
+  }
+
+  const platform = detectManualPlatform(scrapedLinkUrl);
+  const sourceLabel =
+    params.sourceOrigin === 'image'
+      ? platform.sourceLabel !== 'Envio Manual'
+        ? platform.sourceLabel
+        : 'Vaga via Imagem (Manual)'
+      : platform.sourceLabel !== 'Envio Manual'
+        ? platform.sourceLabel
+        : params.sourceOrigin === 'text' || (!scrapedLinkUrl && hasUserText)
+          ? 'Vaga via Texto (Manual)'
+          : 'Envio Manual';
+
+  const explicitCompanyMatch = userNotes.match(
+    /(?:^|\n)\s*(?:🏢\s*)?\*?(?:empresa|contratante|institui[cç][aã]o)\s*:\*?\s*([^\n]{2,80})/i,
+  );
+  const explicitTitleMatch = userNotes.match(
+    /(?:^|\n)\s*(?:🎓\s*)?\*?(?:t[ií]tulo|vaga|cargo)\s*:\*?\s*([^\n]{2,120})/i,
+  );
 
   const company =
     (explicitCompanyMatch ? cleanLine(explicitCompanyMatch[1]) : '') ||
     scrapedPage?.company ||
-    inferCompanyFromUrl(finalUrl);
+    inferCompanyFromUrl(scrapedLinkUrl);
 
   const userFirstLine = hasUserText ? extractManualTitle(userNotes, '', '') : '';
   const isGenericFallbackTitle = /^Vaga de Estágio/i.test(userFirstLine);
@@ -848,7 +1076,7 @@ export async function buildManualMatchedJobFromInput(params: {
     (explicitTitleMatch ? cleanLine(explicitTitleMatch[1]) : '') ||
     scrapedPage?.title ||
     (!isGenericFallbackTitle && userFirstLine ? userFirstLine : '') ||
-    extractManualTitle(params.rawText, finalUrl, company);
+    extractManualTitle(params.rawText, scrapedLinkUrl, company);
 
   const userMeta = hasUserText ? extractJobMetadataFromText(userNotes) : {};
   const userLoc = hasUserText ? extractManualLocation(userNotes) : null;
@@ -875,7 +1103,8 @@ export async function buildManualMatchedJobFromInput(params: {
   const stipend = userMeta.stipend || scrapedPage?.stipend;
   const benefits = userMeta.benefits || scrapedPage?.benefits;
   const schedule = userMeta.schedule || scrapedPage?.schedule;
-  const description = scrapedPage?.description || (hasUserText ? userNotes : undefined);
+  const description =
+    scrapedPage?.description || (hasUserText ? buildCleanManualSummary(userNotes, title) : undefined);
   const requirements = scrapedPage?.requirements;
 
   const courseDetectionSource = [title, requirements, description, userNotes]
@@ -887,20 +1116,21 @@ export async function buildManualMatchedJobFromInput(params: {
       ? ['Envio Manual']
       : detectedCourses;
 
+  const dedupSeed = scrapedLinkUrl || formattedContacts || params.rawText;
   const externalId =
     platform.externalId ||
     scrapedPage?.externalId ||
-    createHash('sha1').update(normalizeText(finalUrl || params.rawText)).digest('hex').slice(0, 16);
+    createHash('sha1').update(normalizeText(dedupSeed)).digest('hex').slice(0, 16);
 
   const jobKey =
     platform.canonicalKey ||
-    (scrapedPage?.externalId && /empregare\.com/i.test(finalUrl)
+    (scrapedPage?.externalId && /empregare\.com/i.test(scrapedLinkUrl)
       ? `empregare:${scrapedPage.externalId}`
       : `manual:${externalId}`);
 
   const scraped: ScrapedJob = {
     source: 'manual',
-    sourceLabel: platform.sourceLabel,
+    sourceLabel,
     externalId,
     title: truncateText(title, 120),
     company,
@@ -913,7 +1143,7 @@ export async function buildManualMatchedJobFromInput(params: {
     schedule,
     description,
     requirements,
-    url: finalUrl,
+    url: finalApplyTarget,
   };
 
   const job = decorateMatchedJob(
@@ -922,9 +1152,12 @@ export async function buildManualMatchedJobFromInput(params: {
       jobKey,
       matchedCourses,
       matchedCity: city || locationLabel,
-      matchReason: fetchedFromLink
-        ? `Adicionada manualmente via link (${platform.sourceLabel})`
-        : 'Adicionada manualmente pelo administrador',
+      matchReason:
+        params.sourceOrigin === 'image'
+          ? 'Adicionada manualmente via leitura de imagem'
+          : fetchedFromLink
+            ? `Adicionada manualmente via link (${sourceLabel})`
+            : 'Adicionada manualmente pelo administrador',
     },
     cfg.dispatch.template,
     cfg.dispatch.telegramLinkLabel,

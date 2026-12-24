@@ -99,6 +99,11 @@ export function buildDefaultConfig(env: NodeJS.ProcessEnv = process.env): AppCon
         '#vaga',
         '#manual',
       ],
+      ocr: {
+        geminiApiKey: (env.GEMINI_API_KEY ?? '').trim() || undefined,
+        geminiModel: (env.GEMINI_OCR_MODEL ?? '').trim() || undefined,
+        ocrSpaceApiKey: (env.OCR_SPACE_API_KEY ?? '').trim() || undefined,
+      },
       telegramLinkLabel: '',
       template: DEFAULT_JOB_TEMPLATE,
     },
@@ -183,6 +188,10 @@ function mergeConfig(base: AppConfig, incoming?: Partial<AppConfig>): AppConfig 
       ...base.dispatch,
       ...incoming.dispatch,
       sendingPaused: incoming.dispatch?.sendingPaused ?? base.dispatch.sendingPaused ?? false,
+      ocr: {
+        ...base.dispatch.ocr,
+        ...incoming.dispatch?.ocr,
+      },
     },
     monitor: {
       enabled: incoming.monitor?.enabled ?? base.monitor.enabled,

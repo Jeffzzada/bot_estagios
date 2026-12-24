@@ -727,6 +727,21 @@
             <span>Parar envio de mensagens (pausa disparos automáticos, monitor e lotes)</span>
           </label>
 
+          <hr style="border: 0; border-top: 1px solid var(--border); margin: 14px 0;" />
+          <h3 style="margin: 0 0 6px; font-size: 0.96rem;">🖼️ Leitura de Imagens de Vagas (<code>!addvaga</code> / foto no Telegram)</h3>
+          <p class="hint" style="margin-top: 0;">Opcional: informe uma chave gratuita do Google AI Studio (Gemini Vision) para ler artes do Instagram/LinkedIn com precisão. Sem chave, o bot usa <code>tesseract</code> local se instalado no Termux.</p>
+          <div class="grid-2-tight">
+            <label class="field">
+              <span>Gemini API Key (opcional)</span>
+              <input id="disp-ocr-gemini-key" type="password" placeholder="Deixe vazio para manter atual" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Modelo Gemini Vision</span>
+              <input id="disp-ocr-gemini-model" type="text" placeholder="gemini-2.5-flash" value="gemini-2.5-flash" />
+            </label>
+          </div>
+          <p id="disp-ocr-status" class="hint" style="margin-top: -6px;"></p>
+
           <div class="actions">
             <button id="btn-save-dispatch" class="btn btn-primary">💾 Salvar Template &amp; Opções</button>
             <button id="btn-clear-seen" class="btn btn-danger">🗑️ Limpar Cache Dedup</button>

@@ -4,6 +4,7 @@ import { Boom } from '@hapi/boom';
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
   normalizeMessageContent,
@@ -29,6 +30,7 @@ import {
   runFilteredBatchSend,
 } from '../services/filter-commands.js';
 import { resolveActiveCityRules, resolveActiveCourseRules } from '../services/matcher.js';
+import { extractJobTextFromImage } from '../services/image-ocr.js';
 import {
   buildManualMatchedJobFromInput,
   parseAddJobCommandInput,
@@ -643,7 +645,7 @@ export class WhatsAppService implements WhatsAppJobSender {
         'info',
         `💬 [WhatsApp Comando] ${trimmed.split(/\s+/)[0]} recebido (${senderDesc})`,
       );
-      await this.handleOwnerCommand(remoteJid, trimmed);
+      await this.handleOwnerCommand(remoteJid, trimmed, msg);
       return;
     }
 
@@ -683,7 +685,47 @@ export class WhatsAppService implements WhatsAppJobSender {
     });
   }
 
-  private async handleOwnerCommand(remoteJid: string, rawText: string): Promise<void> {
+  private extractImageTargetFromMessage(
+    msg?: WAMessage,
+  ): { message: WAMessage; mimeType: string } | null {
+    if (!msg?.message) return null;
+    const content = normalizeMessageContent(msg.message);
+    if (!content) return null;
+
+    if (content.imageMessage) {
+      return {
+        message: msg,
+        mimeType: content.imageMessage.mimetype || 'image/jpeg',
+      };
+    }
+
+    const ctxInfo = content.extendedTextMessage?.contextInfo;
+    if (ctxInfo?.quotedMessage) {
+      const quotedContent = normalizeMessageContent(ctxInfo.quotedMessage);
+      if (quotedContent?.imageMessage) {
+        return {
+          message: {
+            key: {
+              remoteJid: msg.key.remoteJid,
+              id: ctxInfo.stanzaId ?? undefined,
+              participant: ctxInfo.participant ?? undefined,
+              fromMe: false,
+            },
+            message: quotedContent,
+          },
+          mimeType: quotedContent.imageMessage.mimetype || 'image/jpeg',
+        };
+      }
+    }
+
+    return null;
+  }
+
+  private async handleOwnerCommand(
+    remoteJid: string,
+    rawText: string,
+    msg?: WAMessage,
+  ): Promise<void> {
     if (!this.sock || this.status === 'disconnected') return;
 
     const cmd = rawText.slice(1).split(/\s+/)[0]?.split('@')[0]?.toLowerCase() ?? '';
@@ -804,7 +846,7 @@ export class WhatsAppService implements WhatsAppJobSender {
     }
 
     if (cmd === 'addvaga' || cmd === 'vaga' || cmd === 'postar' || cmd === 'divulgar' || cmd === 'add') {
-      await this.handleAddJobCommand(remoteJid, rawText);
+      await this.handleAddJobCommand(remoteJid, rawText, msg);
       return;
     }
 
@@ -885,7 +927,11 @@ export class WhatsAppService implements WhatsAppJobSender {
     }
   }
 
-  private async handleAddJobCommand(remoteJid: string, rawText: string): Promise<void> {
+  private async handleAddJobCommand(
+    remoteJid: string,
+    rawText: string,
+    msg?: WAMessage,
+  ): Promise<void> {
     if (!this.dispatcher) {
       await this.sendCommandReply(remoteJid, '❌ Dispatcher ainda não inicializado.');
       return;
@@ -893,17 +939,17 @@ export class WhatsAppService implements WhatsAppJobSender {
 
     const arg = rawText.replace(/^[!/]\S+\s*/i, '').trim();
     const parsed = parseAddJobCommandInput(arg);
+    const imageTarget = this.extractImageTargetFromMessage(msg);
 
-    if (!parsed.cleanedBody && parsed.urls.length === 0) {
+    if (!parsed.cleanedBody && parsed.urls.length === 0 && !imageTarget) {
       await this.sendCommandReply(
         remoteJid,
-        '➕ *Adicionar vaga manual (lê o link sozinho)*\n\n' +
-          '• `!addvaga <link>` — Lê a página (Empregare, Gupy, LinkedIn etc.), formata no padrão e envia nos grupos ativos\n' +
-          '• `!addvaga wa <link>` — Envia somente no WhatsApp\n' +
-          '• `!addvaga tg <link>` — Envia somente no Telegram\n' +
-          '• `!addvaga previa <link>` — Mostra só a prévia aqui sem enviar nos grupos\n' +
-          '• `!addvaga forcar <link>` — Reenvia mesmo se já foi enviada antes\n\n' +
-          '_(Pode mandar 1 ou vários links de uma vez, e texto opcional junto se quiser complementar.)_',
+        '➕ *Adicionar vaga manual (Link, Texto ou Imagem)*\n\n' +
+          '• `!addvaga <link>` — Lê a página (Empregare, Gupy, LinkedIn etc.), formata e envia nos grupos ativos\n' +
+          '• `!addvaga <texto do post>` — Formata texto do LinkedIn/redes sociais extraindo e-mail, assunto e WhatsApp automaticamente\n' +
+          '• *Imagem:* envie uma foto com legenda `!addvaga` (ou responda a uma imagem com `!addvaga`)\n\n' +
+          '*Opções:* `previa` (só conferir sem enviar), `wa` (só WhatsApp), `tg` (só Telegram), `forcar` (reenviar)\n' +
+          '_(Aceita 1 ou vários links de uma vez!)_',
       );
       return;
     }
@@ -911,8 +957,84 @@ export class WhatsAppService implements WhatsAppJobSender {
     if (!parsed.previewOnly && this.dispatcher.isSendingPaused()) {
       await this.sendCommandReply(
         remoteJid,
-        '⏸️ O envio de mensagens está parado no momento.\nEnvie *!retomar* primeiro (ou use *!addvaga previa <link>* só para conferir).',
+        '⏸️ O envio de mensagens está parado no momento.\nEnvie *!retomar* primeiro (ou use *!addvaga previa <link/texto>* só para conferir).',
       );
+      return;
+    }
+
+    const cfg = this.store.getConfig();
+    const sendToTelegram = parsed.channel !== 'whatsapp';
+    const sendToWhatsApp = parsed.channel !== 'telegram';
+    const hasEnabledWaTargets = cfg.whatsapp.targets.some((t) => t.enabled);
+    const directWhatsAppTargets =
+      sendToWhatsApp && (parsed.sendToSameChat || !hasEnabledWaTargets)
+        ? [{ jid: remoteJid, name: 'Este chat WhatsApp' }]
+        : undefined;
+
+    if (imageTarget) {
+      await this.sendCommandReply(remoteJid, '🖼️ Lendo texto da imagem da vaga e formatando...');
+      try {
+        const downloaded = await downloadMediaMessage(
+          imageTarget.message,
+          'buffer',
+          {},
+          {
+            logger: this.logger,
+            reuploadRequest: this.sock!.updateMediaMessage,
+          },
+        );
+        const ocr = await extractJobTextFromImage({
+          buffer: Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded),
+          mimeType: imageTarget.mimeType,
+          settings: cfg.dispatch.ocr,
+        });
+        const combinedText = [parsed.cleanedBody, ocr.text].filter(Boolean).join('\n');
+        const built = await buildManualMatchedJobFromInput({
+          rawText: combinedText,
+          store: this.store,
+          sourceOrigin: 'image',
+        });
+
+        if (parsed.previewOnly) {
+          await this.sendCommandReply(
+            remoteJid,
+            `👀 *Prévia da Vaga (lida da imagem via ${ocr.provider})*\n_(Envie/responda com \`!addvaga\` sem "previa" para disparar nos grupos)_\n\n${built.job.whatsappText}`,
+          );
+          return;
+        }
+
+        const history = await this.dispatcher.dispatch({
+          job: built.job,
+          force: parsed.force,
+          sendToTelegram,
+          sendToWhatsApp,
+          directWhatsAppTargets,
+        });
+        this.onStateChange?.();
+
+        const okCount = history.deliveries.filter((d) => d.ok).length;
+        const total = history.deliveries.length;
+        await this.sendCommandReply(
+          remoteJid,
+          `✅ *Vaga da imagem enviada (${okCount}/${total}):* ${built.job.title}` +
+            `${built.job.company ? ` — ${built.job.company}` : ''}` +
+            `${built.job.stipend ? ` (${built.job.stipend})` : ''}`,
+        );
+      } catch (err) {
+        if (err instanceof DuplicateJobError) {
+          await this.sendCommandReply(
+            remoteJid,
+            '⚠️ Esta vaga já foi enviada anteriormente.\nPara reenviar mesmo assim, responda à imagem com *!addvaga forcar*.',
+          );
+        } else if (err instanceof SendingPausedError) {
+          await this.sendCommandReply(
+            remoteJid,
+            '⏸️ O envio de mensagens está parado. Envie *!retomar* para reativar.',
+          );
+        } else {
+          await this.sendCommandReply(remoteJid, `❌ ${(err as Error).message}`);
+        }
+      }
       return;
     }
 
@@ -926,17 +1048,10 @@ export class WhatsAppService implements WhatsAppJobSender {
       remoteJid,
       items.length > 1
         ? `🔎 Lendo ${items.length} links de vagas e formatando...`
-        : '🔎 Lendo link da vaga e formatando...',
+        : parsed.urls.length > 0
+          ? '🔎 Lendo link da vaga e formatando...'
+          : '📝 Formatando texto da vaga...',
     );
-
-    const cfg = this.store.getConfig();
-    const sendToTelegram = parsed.channel !== 'whatsapp';
-    const sendToWhatsApp = parsed.channel !== 'telegram';
-    const hasEnabledWaTargets = cfg.whatsapp.targets.some((t) => t.enabled);
-    const directWhatsAppTargets =
-      sendToWhatsApp && (parsed.sendToSameChat || !hasEnabledWaTargets)
-        ? [{ jid: remoteJid, name: 'Este chat WhatsApp' }]
-        : undefined;
 
     for (let i = 0; i < items.length; i += 1) {
       const entry = items[i];
@@ -945,12 +1060,15 @@ export class WhatsAppService implements WhatsAppJobSender {
           rawText: entry.rawText,
           urlOverride: entry.urlOverride,
           store: this.store,
+          sourceOrigin: parsed.urls.length === 0 ? 'text' : 'link',
         });
 
         if (parsed.previewOnly) {
           const header = built.fetchWarning
             ? `👀 *Prévia da Vaga* _(⚠️ ${built.fetchWarning})_`
-            : '👀 *Prévia da Vaga* _(dados lidos do link — use `!addvaga <link>` para enviar)_';
+            : built.fetchedFromLink
+              ? '👀 *Prévia da Vaga* _(dados lidos do link — use `!addvaga <link>` para enviar)_'
+              : '👀 *Prévia da Vaga* _(formatada do texto — remova "previa" para enviar)_';
           await this.sendCommandReply(remoteJid, `${header}\n\n${built.job.whatsappText}`);
           continue;
         }

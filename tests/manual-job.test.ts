@@ -6,7 +6,13 @@ import test from 'node:test';
 import { ConfigStore } from '../src/config/store.js';
 import { DigestService } from '../src/services/digest.js';
 import {
+  extractJobTextFromImage,
+  ImageOcrUnavailableError,
+} from '../src/services/image-ocr.js';
+import {
   buildManualMatchedJobFromInput,
+  extractApplicationContactsFromText,
+  formatApplicationContacts,
   importManualJobsFromTranscript,
   parseAddJobCommandInput,
   parseManualJobMessage,
@@ -320,6 +326,164 @@ test('parseAddJobCommandInput and buildManualMatchedJobFromInput scrape Empregar
     assert.ok(built.job.whatsappText.includes('🏢 *Empresa:* Tech SSA'));
     assert.ok(built.job.whatsappText.includes('🔎 *Plataforma:* Empregare (Manual)'));
     assert.ok(built.job.whatsappText.includes('https://www.empregare.com/pt-br/vaga-estagio-ads_190001'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('buildManualMatchedJobFromInput formats LinkedIn text posts with email/subject and WhatsApp without https://t.me', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bot-estagios-social-'));
+  try {
+    const store = new ConfigStore(path.join(tmpDir, 'db.json'));
+    await store.init();
+
+    // 1) LinkedIn post asking for CV via email + subject (long text where email is at the very end)
+    const linkedinEmailPost = [
+      '📢 ESTAMOS CONTRATANDO!',
+      'Estágio em Administração e Ciências Contábeis',
+      'Empresa: Grupo Baiano S/A',
+      'Local: Salvador - Presencial',
+      'Bolsa: R$ 1.200,00 + Vale-Transporte e Vale-Refeição',
+      'Horário: 08:00 às 14:00',
+      'Atividades: Apoiar rotinas financeiras, conciliação bancária, emissão de notas fiscais, controle de planilhas e suporte administrativo diário junto à equipe de controladoria em Salvador.',
+      'Interessados devem enviar currículo para selecao@grupobaiano.com.br com assunto: "Estágio ADM/Contábeis SSA".',
+      '#estagio #salvador #vagas',
+    ].join('\n');
+
+    const builtEmail = await buildManualMatchedJobFromInput({
+      rawText: linkedinEmailPost,
+      store,
+      sourceOrigin: 'text',
+    });
+
+    assert.equal(builtEmail.job.title, 'Estágio em Administração e Ciências Contábeis');
+    assert.equal(builtEmail.job.company, 'Grupo Baiano S/A');
+    assert.equal(builtEmail.job.locationLabel, 'Salvador - BA');
+    assert.equal(builtEmail.job.modality, 'presencial');
+    assert.match(builtEmail.job.stipend ?? '', /1\.200,00/);
+    assert.equal(builtEmail.job.schedule, '08:00 às 14:00');
+    assert.equal(builtEmail.job.sourceLabel, 'Vaga via Texto (Manual)');
+    assert.equal(builtEmail.job.url.includes('t.me'), false);
+    assert.equal(
+      builtEmail.job.url,
+      'E-mail: selecao@grupobaiano.com.br (Assunto: Estágio ADM/Contábeis SSA)',
+    );
+    assert.ok(builtEmail.job.whatsappText.includes('selecao@grupobaiano.com.br'));
+    assert.ok(builtEmail.job.whatsappText.includes('Estágio ADM/Contábeis SSA'));
+    assert.ok(builtEmail.job.matchedCourses.includes('Administração'));
+    assert.ok(builtEmail.job.matchedCourses.includes('Ciências Contábeis'));
+
+    // 2) Social post asking to send CV via WhatsApp number (and wa.me link)
+    const whatsappPost = [
+      'Oportunidade!',
+      'Estágio em Farmácia - Lauro de Freitas (Híbrido)',
+      'Bolsa R$ 1.100,00 • 30h semanais',
+      'Enviar currículo no WhatsApp (71) 99988-7766 ou https://wa.me/5571999887766',
+    ].join('\n');
+
+    const contacts = extractApplicationContactsFromText(whatsappPost);
+    assert.equal(contacts.whatsapps.length, 1); // deduplicated phone + wa.me
+    assert.equal(
+      formatApplicationContacts(contacts),
+      'WhatsApp: (71) 99988-7766 (https://wa.me/5571999887766)',
+    );
+
+    const builtWa = await buildManualMatchedJobFromInput({
+      rawText: whatsappPost,
+      store,
+      sourceOrigin: 'text',
+    });
+    assert.equal(builtWa.job.url.includes('t.me'), false);
+    assert.equal(
+      builtWa.job.url,
+      'WhatsApp: (71) 99988-7766 (https://wa.me/5571999887766)',
+    );
+    assert.equal(builtWa.job.locationLabel, 'Lauro de Freitas - BA');
+    assert.equal(builtWa.job.modality, 'hibrido');
+    assert.ok(builtWa.job.matchedCourses.includes('Farmácia'));
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('extractJobTextFromImage reads flyers via Gemini Vision and feeds manual template formatter', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bot-estagios-ocr-'));
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (input) => {
+    const url = String(input);
+    if (url.includes('generativelanguage.googleapis.com')) {
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: [
+                      'Título: Estágio em Análise e Desenvolvimento de Sistemas',
+                      'Empresa: Inova Tech BA',
+                      'Cursos: ADS, Engenharia da Computação',
+                      'Local: Salvador - Híbrido',
+                      'Bolsa: R$ 1.400,00',
+                      'Benefícios: Vale-Transporte, Vale-Alimentação',
+                      'Horário: 09:00 às 15:00',
+                      'Requisitos: Conhecimento básico em JavaScript e SQL.',
+                      'Candidatar-se: rh@inovatechba.com.br (Assunto: Estágio Dev) ou WhatsApp (71) 98877-6655',
+                    ].join('\n'),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    return new Response('Not Found', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const store = new ConfigStore(path.join(tmpDir, 'db.json'));
+    await store.init();
+
+    const ocr = await extractJobTextFromImage({
+      buffer: Buffer.from('fake-jpeg-bytes'),
+      mimeType: 'image/jpeg',
+      settings: { geminiApiKey: 'test-gemini-key' },
+      env: {},
+    });
+    assert.equal(ocr.provider, 'gemini');
+    assert.match(ocr.text, /Inova Tech BA/);
+
+    const built = await buildManualMatchedJobFromInput({
+      rawText: ocr.text,
+      store,
+      sourceOrigin: 'image',
+    });
+
+    assert.equal(built.job.sourceLabel, 'Vaga via Imagem (Manual)');
+    assert.equal(built.job.title, 'Estágio em Análise e Desenvolvimento de Sistemas');
+    assert.equal(built.job.company, 'Inova Tech BA');
+    assert.equal(built.job.locationLabel, 'Salvador - BA');
+    assert.equal(built.job.modality, 'hibrido');
+    assert.match(built.job.stipend ?? '', /1\.400,00/);
+    assert.ok(built.job.url.includes('E-mail: rh@inovatechba.com.br (Assunto: Estágio Dev)'));
+    assert.ok(built.job.url.includes('WhatsApp: (71) 98877-6655 (https://wa.me/5571988776655)'));
+    assert.ok(built.job.matchedCourses.includes('Análise e Desenvolvimento de Sistemas (ADS)'));
+
+    // Without API keys and without local tesseract, throws clear actionable error
+    await assert.rejects(
+      () =>
+        extractJobTextFromImage({
+          buffer: Buffer.from('fake-jpeg-bytes'),
+          settings: {},
+          env: {},
+        }),
+      (err: unknown) =>
+        err instanceof ImageOcrUnavailableError && /GEMINI_API_KEY|tesseract/i.test(err.message),
+    );
   } finally {
     globalThis.fetch = originalFetch;
     await fs.rm(tmpDir, { recursive: true, force: true });

@@ -275,6 +275,7 @@ export class WebDashboardServer {
 
   private sanitizeConfigForClient(rawConfig: AppConfig) {
     const email = rawConfig.search.sources.email;
+    const ocr = rawConfig.dispatch.ocr;
     return {
       ...rawConfig,
       search: {
@@ -286,6 +287,16 @@ export class WebDashboardServer {
             password: '',
             hasPassword: Boolean(email.password),
           },
+        },
+      },
+      dispatch: {
+        ...rawConfig.dispatch,
+        ocr: {
+          geminiApiKey: '',
+          hasGeminiApiKey: Boolean(ocr?.geminiApiKey || process.env.GEMINI_API_KEY),
+          geminiModel: ocr?.geminiModel || process.env.GEMINI_OCR_MODEL || 'gemini-2.5-flash',
+          ocrSpaceApiKey: '',
+          hasOcrSpaceApiKey: Boolean(ocr?.ocrSpaceApiKey || process.env.OCR_SPACE_API_KEY),
         },
       },
       web: {
@@ -696,7 +707,15 @@ export class WebDashboardServer {
 
     this.app.post('/api/config/dispatch', async (req: Request, res: Response) => {
       try {
-        const body = (req.body ?? {}) as Partial<AppConfig['dispatch']>;
+        const body = (req.body ?? {}) as Partial<AppConfig['dispatch']> & {
+          ocr?: {
+            geminiApiKey?: string;
+            geminiModel?: string;
+            ocrSpaceApiKey?: string;
+            clearGeminiApiKey?: boolean;
+            clearOcrSpaceApiKey?: boolean;
+          };
+        };
         const current = this.deps.store.getConfig().dispatch;
         const delayMinMs = Math.max(0, Number(body.delayMinMs ?? current.delayMinMs));
         const delayMaxMs = Math.max(delayMinMs, Number(body.delayMaxMs ?? current.delayMaxMs));
@@ -708,6 +727,22 @@ export class WebDashboardServer {
           1,
           Math.min(100, Number(body.maxJobsPerCycle ?? current.maxJobsPerCycle) || 15),
         );
+
+        const incomingOcr = body.ocr;
+        const nextGeminiKey = incomingOcr?.clearGeminiApiKey
+          ? undefined
+          : typeof incomingOcr?.geminiApiKey === 'string' && incomingOcr.geminiApiKey.trim()
+            ? incomingOcr.geminiApiKey.trim()
+            : current.ocr?.geminiApiKey;
+        const nextOcrSpaceKey = incomingOcr?.clearOcrSpaceApiKey
+          ? undefined
+          : typeof incomingOcr?.ocrSpaceApiKey === 'string' && incomingOcr.ocrSpaceApiKey.trim()
+            ? incomingOcr.ocrSpaceApiKey.trim()
+            : current.ocr?.ocrSpaceApiKey;
+        const nextGeminiModel =
+          typeof incomingOcr?.geminiModel === 'string' && incomingOcr.geminiModel.trim()
+            ? incomingOcr.geminiModel.trim()
+            : current.ocr?.geminiModel;
 
         const updated = await this.deps.store.updateConfig({
           dispatch: {
@@ -725,6 +760,11 @@ export class WebDashboardServer {
             manualKeywords: Array.isArray(body.manualKeywords)
               ? [...new Set(body.manualKeywords.map((k) => String(k).trim()).filter(Boolean))]
               : current.manualKeywords,
+            ocr: {
+              geminiApiKey: nextGeminiKey,
+              geminiModel: nextGeminiModel,
+              ocrSpaceApiKey: nextOcrSpaceKey,
+            },
             telegramLinkLabel:
               body.telegramLinkLabel !== undefined
                 ? String(body.telegramLinkLabel)
@@ -736,7 +776,7 @@ export class WebDashboardServer {
           this.deps.dispatcher.abortActiveDispatches();
         }
         this.notifyStateChanged();
-        res.json({ ok: true, config: updated });
+        res.json({ ok: true, config: this.sanitizeConfigForClient(updated) });
       } catch (error) {
         res.status(400).json({ ok: false, error: (error as Error).message });
       }

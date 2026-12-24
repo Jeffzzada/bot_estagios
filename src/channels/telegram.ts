@@ -20,6 +20,7 @@ import {
   runFilteredBatchSend,
 } from '../services/filter-commands.js';
 import { escapeTelegramHtml } from '../services/formatter.js';
+import { extractJobTextFromImage } from '../services/image-ocr.js';
 import { resolveActiveCityRules, resolveActiveCourseRules } from '../services/matcher.js';
 import {
   buildManualMatchedJobFromInput,
@@ -491,12 +492,18 @@ export class TelegramService implements TelegramJobSender {
       const arg = (ctx.message?.text ?? '')
         .replace(/^\/(?:addvaga|vaga|postar|divulgar)(?:@\S+)?\s*/i, '')
         .trim();
+      const repliedPhotos = ctx.message?.reply_to_message?.photo;
+      if (repliedPhotos?.length) {
+        const largest = repliedPhotos[repliedPhotos.length - 1];
+        await this.handleManualPhotoPreview(ctx, bot, largest.file_id, arg);
+        return;
+      }
       if (!arg) {
         await ctx.reply(
-          '➕ <b>Adicionar vaga manual (lê o link automaticamente)</b>\n\n' +
-            'Use: <code>/addvaga https://www.empregare.com/...</code>\n' +
-            '• Pode enviar 1 ou vários links de uma vez (Empregare, Gupy, LinkedIn etc.)\n' +
-            '• Também pode colar o link direto aqui no privado do bot sem comando.',
+          '➕ <b>Adicionar vaga manual (Link, Texto ou Imagem)</b>\n\n' +
+            '• <code>/addvaga https://www.empregare.com/...</code> — Lê a página do link\n' +
+            '• <code>/addvaga &lt;texto do post&gt;</code> — Formata texto do LinkedIn com e-mail ou WhatsApp\n' +
+            '• <b>Imagem:</b> envie a foto da vaga aqui no privado (ou responda a uma foto com <code>/addvaga</code>)',
           { parse_mode: 'HTML' },
         );
         return;
@@ -620,6 +627,15 @@ export class TelegramService implements TelegramJobSender {
       }
 
       const rawText = msg.text ?? msg.caption ?? '';
+      if (msg.photo?.length) {
+        const largest = msg.photo[msg.photo.length - 1];
+        const captionClean = rawText
+          .replace(/^\/(?:addvaga|vaga|postar|divulgar)(?:@\S+)?\s*/i, '')
+          .trim();
+        await this.handleManualPhotoPreview(ctx, bot, largest.file_id, captionClean);
+        return;
+      }
+
       if (!rawText || rawText.startsWith('/')) return;
 
       await this.handleManualJobPreview(ctx, rawText);
@@ -909,6 +925,86 @@ export class TelegramService implements TelegramJobSender {
       .catch(() => {});
   }
 
+  private async handleManualPhotoPreview(
+    ctx: import('grammy').Context,
+    bot: Bot,
+    fileId: string,
+    extraCaption: string,
+  ): Promise<void> {
+    const waitMsg = await ctx.reply('🖼️ Lendo texto da imagem da vaga e formatando...');
+    try {
+      const file = await bot.api.getFile(fileId);
+      if (!file.file_path) {
+        throw new Error('Telegram não retornou o caminho da imagem.');
+      }
+      const token = this.store.getConfig().telegram.botToken.trim();
+      const res = await fetch(`https://api.telegram.org/file/bot${token}/${file.file_path}`, {
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!res.ok) {
+        throw new Error(`Falha ao baixar imagem do Telegram (HTTP ${res.status}).`);
+      }
+      const buffer = Buffer.from(await res.arrayBuffer());
+      const mimeType = file.file_path.endsWith('.png')
+        ? 'image/png'
+        : file.file_path.endsWith('.webp')
+          ? 'image/webp'
+          : 'image/jpeg';
+
+      const ocr = await extractJobTextFromImage({
+        buffer,
+        mimeType,
+        settings: this.store.getConfig().dispatch.ocr,
+      });
+      const combinedText = [extraCaption, ocr.text].filter(Boolean).join('\n');
+      const built = await buildManualMatchedJobFromInput({
+        rawText: combinedText,
+        store: this.store,
+        sourceOrigin: 'image',
+      });
+
+      const key = this.savePendingJob(built.job);
+      const kb = new InlineKeyboard()
+        .text('🚀 Enviar Telegram + WhatsApp', `job:both:${key}`)
+        .row()
+        .text('✈️ Só Telegram', `job:tg:${key}`)
+        .text('💬 Só WhatsApp', `job:wa:${key}`)
+        .row()
+        .text('❌ Cancelar', `job:cancel:${key}`);
+
+      const previewHtml =
+        `<b>Prévia da Vaga</b>\n<i>🖼️ Texto extraído da imagem (${escapeTelegramHtml(ocr.provider)}).</i>\n\n` +
+        built.job.telegramHtml;
+
+      await ctx.api
+        .editMessageText(waitMsg.chat.id, waitMsg.message_id, previewHtml, {
+          parse_mode: 'HTML',
+          reply_markup: kb,
+          link_preview_options: { is_disabled: true },
+        })
+        .catch(async () => {
+          await ctx.reply(previewHtml, {
+            parse_mode: 'HTML',
+            reply_markup: kb,
+            link_preview_options: { is_disabled: true },
+          });
+        });
+    } catch (error) {
+      await ctx.api
+        .editMessageText(
+          waitMsg.chat.id,
+          waitMsg.message_id,
+          `❌ ${escapeTelegramHtml((error as Error).message)}`,
+          { parse_mode: 'HTML' },
+        )
+        .catch(async () => {
+          await ctx.reply(`❌ ${escapeTelegramHtml((error as Error).message)}`, {
+            parse_mode: 'HTML',
+          });
+        });
+    }
+  }
+
   private async handleManualJobPreview(
     ctx: import('grammy').Context,
     rawInput: string,
@@ -923,7 +1019,9 @@ export class TelegramService implements TelegramJobSender {
     const waitMsg = await ctx.reply(
       multiUrlItems.length > 1
         ? `🔎 Lendo ${multiUrlItems.length} links de vagas e formatando...`
-        : '🔎 Lendo link da vaga e formatando...',
+        : parsed.urls.length > 0
+          ? '🔎 Lendo link da vaga e formatando...'
+          : '📝 Formatando texto da vaga...',
     );
 
     let deletedWait = false;
@@ -932,6 +1030,7 @@ export class TelegramService implements TelegramJobSender {
         rawText: item.rawText,
         urlOverride: item.urlOverride,
         store: this.store,
+        sourceOrigin: parsed.urls.length === 0 ? 'text' : 'link',
       });
 
       const key = this.savePendingJob(built.job);

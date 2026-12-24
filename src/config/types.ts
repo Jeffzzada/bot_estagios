@@ -124,6 +124,12 @@ export interface WhatsAppSettings {
   adminPhones: string[];
 }
 
+export interface ImageOcrSettings {
+  geminiApiKey?: string;
+  geminiModel?: string;
+  ocrSpaceApiKey?: string;
+}
+
 export interface DispatchSettings {
   delayMinMs: number;
   delayMaxMs: number;
@@ -132,6 +138,7 @@ export interface DispatchSettings {
   showMissingCompensation?: boolean;
   sendingPaused?: boolean;
   manualKeywords?: string[];
+  ocr?: ImageOcrSettings;
   telegramLinkLabel: string;
   template: string;
 }
