@@ -166,6 +166,7 @@ test('JobScannerService handles dryRun, baselineOnly, dispatch cap, deduplicatio
       linkedin: async () => ({ jobs: [] }),
       superestagios: async () => [],
       iel: async () => [],
+      empregare: async () => [],
       email: async () => [],
     });
 
@@ -265,6 +266,7 @@ test('WebDashboardServer API serves state, updates RMS/courses config, and runs 
       linkedin: async () => ({ jobs: [] }),
       superestagios: async () => [],
       iel: async () => [],
+      empregare: async () => [],
       email: async () => [],
     });
 
@@ -477,6 +479,7 @@ test('runFilteredBatchSend and /api/search/dispatch-batch send only jobs for sel
       linkedin: async () => ({ jobs: [] }),
       superestagios: async () => [],
       iel: async () => [],
+      empregare: async () => [],
       email: async () => [],
     });
 
@@ -806,6 +809,7 @@ test('!mandar sends only requested courses to WhatsApp and !parar stops/aborts s
       linkedin: async () => ({ jobs: [] }),
       superestagios: async () => [],
       iel: async () => [],
+      empregare: async () => [],
       email: async () => [],
     });
 

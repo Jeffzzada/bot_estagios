@@ -182,12 +182,13 @@ export function isInternshipCompatible(job: ScrapedJob): boolean {
     return false;
   }
 
-  // CIEE, Nube, Super Estágios and IEL endpoints are already filtered to internships, unless labeled Aprendiz
+  // CIEE, Nube, Super Estágios, IEL and Empregare endpoints are already filtered to internships, unless labeled Aprendiz
   if (
     (job.source === 'ciee' ||
       job.source === 'nube' ||
       job.source === 'superestagios' ||
-      job.source === 'iel') &&
+      job.source === 'iel' ||
+      job.source === 'empregare') &&
     !/\baprendiz\b/i.test(normTitle)
   ) {
     return true;

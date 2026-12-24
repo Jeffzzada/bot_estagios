@@ -5,6 +5,7 @@ export type JobSourceId =
   | 'linkedin'
   | 'superestagios'
   | 'iel'
+  | 'empregare'
   | 'email'
   | 'monitor'
   | 'manual';
@@ -51,6 +52,12 @@ export interface IelSourceSettings {
   higherEducationOnly: boolean;
 }
 
+export interface EmpregareSourceSettings {
+  enabled: boolean;
+  maxPages: number;
+  fetchDetails: boolean;
+}
+
 export interface EmailAlertsSettings {
   enabled: boolean;
   host: string;
@@ -69,6 +76,7 @@ export interface JobSourcesSettings {
   linkedin: LinkedInSourceSettings;
   superestagios: SuperEstagiosSourceSettings;
   iel: IelSourceSettings;
+  empregare?: EmpregareSourceSettings;
   email: EmailAlertsSettings;
 }
 

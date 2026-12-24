@@ -16,7 +16,12 @@ import pino from 'pino';
 import QRCode from 'qrcode';
 import type { ConfigStore } from '../config/store.js';
 import type { MatchedJob, WhatsAppTarget } from '../config/types.js';
-import { SendingPausedError, type JobDispatcher, type WhatsAppJobSender } from '../services/dispatcher.js';
+import {
+  DuplicateJobError,
+  SendingPausedError,
+  type JobDispatcher,
+  type WhatsAppJobSender,
+} from '../services/dispatcher.js';
 import type { DigestPeriod, DigestService } from '../services/digest.js';
 import {
   buildBotHelpText,
@@ -24,7 +29,11 @@ import {
   runFilteredBatchSend,
 } from '../services/filter-commands.js';
 import { resolveActiveCityRules, resolveActiveCourseRules } from '../services/matcher.js';
-import { recordManualJobIfDetected } from '../services/manual-job.js';
+import {
+  buildManualMatchedJobFromInput,
+  parseAddJobCommandInput,
+  recordManualJobIfDetected,
+} from '../services/manual-job.js';
 import type { MonitorService } from '../services/monitor.js';
 import { emitRuntimeLog } from '../services/runtime-monitor.js';
 import type { JobScannerService } from '../services/scanner.js';
@@ -794,6 +803,11 @@ export class WhatsAppService implements WhatsAppJobSender {
       return;
     }
 
+    if (cmd === 'addvaga' || cmd === 'vaga' || cmd === 'postar' || cmd === 'divulgar' || cmd === 'add') {
+      await this.handleAddJobCommand(remoteJid, rawText);
+      return;
+    }
+
     if (cmd === 'mandar' || cmd === 'vagas' || cmd === 'enviarwa' || cmd === 'wa') {
       await this.handleBatchCommand(remoteJid, rawText, cmd, true);
       return;
@@ -867,6 +881,116 @@ export class WhatsAppService implements WhatsAppJobSender {
       if (res.changed) this.onStateChange?.();
       if (res.reply) {
         await this.sendCommandReply(remoteJid, res.reply);
+      }
+    }
+  }
+
+  private async handleAddJobCommand(remoteJid: string, rawText: string): Promise<void> {
+    if (!this.dispatcher) {
+      await this.sendCommandReply(remoteJid, '❌ Dispatcher ainda não inicializado.');
+      return;
+    }
+
+    const arg = rawText.replace(/^[!/]\S+\s*/i, '').trim();
+    const parsed = parseAddJobCommandInput(arg);
+
+    if (!parsed.cleanedBody && parsed.urls.length === 0) {
+      await this.sendCommandReply(
+        remoteJid,
+        '➕ *Adicionar vaga manual (lê o link sozinho)*\n\n' +
+          '• `!addvaga <link>` — Lê a página (Empregare, Gupy, LinkedIn etc.), formata no padrão e envia nos grupos ativos\n' +
+          '• `!addvaga wa <link>` — Envia somente no WhatsApp\n' +
+          '• `!addvaga tg <link>` — Envia somente no Telegram\n' +
+          '• `!addvaga previa <link>` — Mostra só a prévia aqui sem enviar nos grupos\n' +
+          '• `!addvaga forcar <link>` — Reenvia mesmo se já foi enviada antes\n\n' +
+          '_(Pode mandar 1 ou vários links de uma vez, e texto opcional junto se quiser complementar.)_',
+      );
+      return;
+    }
+
+    if (!parsed.previewOnly && this.dispatcher.isSendingPaused()) {
+      await this.sendCommandReply(
+        remoteJid,
+        '⏸️ O envio de mensagens está parado no momento.\nEnvie *!retomar* primeiro (ou use *!addvaga previa <link>* só para conferir).',
+      );
+      return;
+    }
+
+    const nonUrlChars = parsed.cleanedBody.replace(/https?:\/\/[^\s"'<>)]+/gi, '').replace(/\s+/g, '');
+    const items =
+      parsed.urls.length > 1 && nonUrlChars.length < 15
+        ? parsed.urls.map((u) => ({ rawText: u, urlOverride: u }))
+        : [{ rawText: parsed.cleanedBody || arg, urlOverride: undefined }];
+
+    await this.sendCommandReply(
+      remoteJid,
+      items.length > 1
+        ? `🔎 Lendo ${items.length} links de vagas e formatando...`
+        : '🔎 Lendo link da vaga e formatando...',
+    );
+
+    const cfg = this.store.getConfig();
+    const sendToTelegram = parsed.channel !== 'whatsapp';
+    const sendToWhatsApp = parsed.channel !== 'telegram';
+    const hasEnabledWaTargets = cfg.whatsapp.targets.some((t) => t.enabled);
+    const directWhatsAppTargets =
+      sendToWhatsApp && (parsed.sendToSameChat || !hasEnabledWaTargets)
+        ? [{ jid: remoteJid, name: 'Este chat WhatsApp' }]
+        : undefined;
+
+    for (let i = 0; i < items.length; i += 1) {
+      const entry = items[i];
+      try {
+        const built = await buildManualMatchedJobFromInput({
+          rawText: entry.rawText,
+          urlOverride: entry.urlOverride,
+          store: this.store,
+        });
+
+        if (parsed.previewOnly) {
+          const header = built.fetchWarning
+            ? `👀 *Prévia da Vaga* _(⚠️ ${built.fetchWarning})_`
+            : '👀 *Prévia da Vaga* _(dados lidos do link — use `!addvaga <link>` para enviar)_';
+          await this.sendCommandReply(remoteJid, `${header}\n\n${built.job.whatsappText}`);
+          continue;
+        }
+
+        const history = await this.dispatcher.dispatch({
+          job: built.job,
+          force: parsed.force,
+          sendToTelegram,
+          sendToWhatsApp,
+          directWhatsAppTargets,
+        });
+        this.onStateChange?.();
+
+        const okCount = history.deliveries.filter((d) => d.ok).length;
+        const total = history.deliveries.length;
+        const warnNote = built.fetchWarning ? `\n⚠️ _${built.fetchWarning}_` : '';
+        await this.sendCommandReply(
+          remoteJid,
+          `✅ *Vaga enviada (${okCount}/${total}):* ${built.job.title}` +
+            `${built.job.company ? ` — ${built.job.company}` : ''}` +
+            `${built.job.stipend ? ` (${built.job.stipend})` : ''}${warnNote}`,
+        );
+      } catch (err) {
+        if (err instanceof DuplicateJobError) {
+          await this.sendCommandReply(
+            remoteJid,
+            `⚠️ Esta vaga já foi enviada anteriormente.\nPara reenviar mesmo assim, use: *!addvaga forcar ${entry.urlOverride ?? entry.rawText}*`,
+          );
+        } else if (err instanceof SendingPausedError) {
+          await this.sendCommandReply(
+            remoteJid,
+            '⏸️ O envio de mensagens está parado. Envie *!retomar* para reativar.',
+          );
+          break;
+        } else {
+          await this.sendCommandReply(
+            remoteJid,
+            `❌ Erro ao processar vaga manual: ${(err as Error).message}`,
+          );
+        }
       }
     }
   }

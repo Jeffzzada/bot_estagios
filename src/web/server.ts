@@ -638,6 +638,14 @@ export class WebDashboardServer {
                   Math.min(4, Number(body.sources?.iel?.maxPagesPerCity ?? current.sources.iel?.maxPagesPerCity) || 2),
                 ),
               },
+              empregare: {
+                ...(current.sources.empregare ?? { enabled: true, maxPages: 3, fetchDetails: true }),
+                ...body.sources?.empregare,
+                maxPages: Math.max(
+                  1,
+                  Math.min(6, Number(body.sources?.empregare?.maxPages ?? current.sources.empregare?.maxPages) || 3),
+                ),
+              },
               email: {
                 ...current.sources.email,
                 enabled: nextEmailEnabled,

@@ -1,10 +1,25 @@
 import { createHash } from 'node:crypto';
+import { load } from 'cheerio';
 import { COURSE_PRESETS, RMS_CITIES } from '../config/presets.js';
 import type { ConfigStore } from '../config/store.js';
-import type { JobHistoryItem, WorkModality } from '../config/types.js';
+import type { JobHistoryItem, MatchedJob, ScrapedJob, WorkModality } from '../config/types.js';
+import {
+  extractEmpregareIdFromUrl,
+  normalizeEmpregareStipend,
+  parseEmpregareDetailHtml,
+} from '../sources/empregare.js';
+import { fetchText } from '../sources/http.js';
 import { extractJobMetadataFromText } from './compensation.js';
+import { decorateMatchedJob } from './formatter.js';
 import { emitRuntimeLog } from './runtime-monitor.js';
-import { hasWholePhrase, matchesKeywordSafely, normalizeText, truncateText } from './text-utils.js';
+import {
+  formatBrlCurrency,
+  hasWholePhrase,
+  matchesKeywordSafely,
+  normalizeText,
+  stripHtml,
+  truncateText,
+} from './text-utils.js';
 
 const URL_REGEX = /https?:\/\/[^\s"'<>)]+/gi;
 const IGNORED_CHAT_URL_REGEX = /^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me|chat\.whatsapp\.com|wa\.me)\//i;
@@ -13,7 +28,27 @@ const JOB_SIGNAL_REGEX =
   /(?:^|\s)#(?:est[aá]gios?|vagas?|manual)\b|\b(?:est[aá]gios?|estagi[aá]ri[oa]s?|vagas?|oportunidades?|programas? de est[aá]gios?|trainee|bolsa|remunera[cç][aã]o|candidat|inscrev|inscri[cç]|processo seletivo|curr[ií]culo|home office|presencial|h[ií]brid[oa])\b/i;
 
 const CAREER_URL_HINT_REGEX =
-  /(?:gupy\.io|ciee\.org\.br|nube\.com\.br|superestagios\.com\.br|linkedin\.com\/(?:comm\/)?jobs|vagas\.com|kenoby|solides|lever\.co|greenhouse\.io|workday|myworkdayjobs|successfactors|carreiras|trabalheconosco|talentos|recrutamento|estagio|vaga|job|career|recruit)/i;
+  /(?:gupy\.io|ciee\.org\.br|nube\.com\.br|superestagios\.com\.br|ielbahia\.com\.br|empregare\.com|linkedin\.com\/(?:comm\/)?jobs|vagas\.com|kenoby|solides|lever\.co|greenhouse\.io|workday|myworkdayjobs|successfactors|carreiras|trabalheconosco|talentos|recrutamento|estagio|vaga|job|career|recruit)/i;
+
+const JOB_PORTAL_HOSTS = new Set([
+  'empregare',
+  'gupy',
+  'ciee',
+  'nube',
+  'linkedin',
+  'superestagios',
+  'ielbahia',
+  'vagas',
+  'indeed',
+  'infojobs',
+  'catho',
+  'solides',
+  'kenoby',
+  'burh',
+  'abler',
+  'pandape',
+  'glassdoor',
+]);
 
 const BOT_MESSAGE_PREFIX_REGEX =
   /^(?:🎓\s*\*EstágioBot|📊\s*\*Resumo|📅\s*\*Resumo|🗓️\s*\*Resumo|✅\s*\*Teste de conexão|🛑\s*\*Envios de mensagens|▶️\s*\*Envios e busca|🔎\s*Buscando)/i;
@@ -40,7 +75,7 @@ function inferCompanyFromUrl(urlStr: string): string {
       (p) => !GENERIC_SUBDOMAINS.has(p) && p !== 'com' && p !== 'org' && p !== 'net' && p !== 'io' && p !== 'gov',
     );
     const candidate = cleaned[0] ?? '';
-    if (!candidate || candidate.length < 2) return '';
+    if (!candidate || candidate.length < 2 || JOB_PORTAL_HOSTS.has(candidate)) return '';
     return candidate
       .split(/[-_]/)
       .filter(Boolean)
@@ -448,5 +483,457 @@ export async function importManualJobsFromTranscript(params: {
     imported: items.length,
     duplicates,
     items,
+  };
+}
+
+export interface AddJobCommandOptions {
+  channel: 'all' | 'whatsapp' | 'telegram';
+  previewOnly: boolean;
+  force: boolean;
+  sendToSameChat: boolean;
+  urls: string[];
+  cleanedBody: string;
+}
+
+/**
+ * Parses leading flags for `!addvaga` / `/addvaga` (e.g. `wa`, `tg`, `previa`, `forcar`, `aqui`)
+ * and extracts one or multiple URLs plus any optional user text.
+ */
+export function parseAddJobCommandInput(rawArg: string): AddJobCommandOptions {
+  let channel: 'all' | 'whatsapp' | 'telegram' = 'all';
+  let previewOnly = false;
+  let force = false;
+  let sendToSameChat = false;
+
+  const lines = rawArg.replace(/\r\n/g, '\n').split('\n');
+  const firstTokens = (lines[0] ?? '').trim().split(/\s+/).filter(Boolean);
+  let consumed = 0;
+
+  for (const token of firstTokens) {
+    if (/^https?:\/\//i.test(token)) break;
+    const norm = normalizeText(token);
+    if (norm === 'wa' || norm === 'whatsapp' || norm === 'wpp' || norm === 'zap') {
+      channel = 'whatsapp';
+      consumed += 1;
+      continue;
+    }
+    if (norm === 'tg' || norm === 'telegram') {
+      channel = 'telegram';
+      consumed += 1;
+      continue;
+    }
+    if (norm === 'previa' || norm === 'preview' || norm === 'testar' || norm === 'teste') {
+      previewOnly = true;
+      consumed += 1;
+      continue;
+    }
+    if (norm === 'forcar' || norm === 'force' || norm === 'repetir') {
+      force = true;
+      consumed += 1;
+      continue;
+    }
+    if (norm === 'aqui' || norm === 'dm' || norm === 'pv') {
+      sendToSameChat = true;
+      if (channel === 'all') channel = 'whatsapp';
+      consumed += 1;
+      continue;
+    }
+    break;
+  }
+
+  const remainingFirstLine = firstTokens.slice(consumed).join(' ');
+  const cleanedBody = [remainingFirstLine, ...lines.slice(1)]
+    .join('\n')
+    .trim();
+  const urls = extractExternalUrls(cleanedBody);
+
+  return {
+    channel,
+    previewOnly,
+    force,
+    sendToSameChat,
+    urls,
+    cleanedBody,
+  };
+}
+
+function detectManualPlatform(urlStr: string): {
+  sourceLabel: string;
+  canonicalKey?: string;
+  externalId?: string;
+} {
+  if (!urlStr) return { sourceLabel: 'Envio Manual' };
+  try {
+    const parsed = new URL(urlStr);
+    const host = parsed.hostname.toLowerCase();
+
+    if (host.includes('empregare.com')) {
+      const id = extractEmpregareIdFromUrl(urlStr);
+      return {
+        sourceLabel: 'Empregare (Manual)',
+        canonicalKey: id ? `empregare:${id}` : undefined,
+        externalId: id ?? undefined,
+      };
+    }
+    if (host.includes('gupy.io')) {
+      const m = parsed.pathname.match(/\/jobs?\/(\d+)/i);
+      return {
+        sourceLabel: 'Gupy (Manual)',
+        canonicalKey: m?.[1] ? `gupy:${m[1]}` : undefined,
+        externalId: m?.[1],
+      };
+    }
+    if (host.includes('ciee.org.br')) {
+      const id = parsed.searchParams.get('codigoVaga');
+      return {
+        sourceLabel: 'CIEE (Manual)',
+        canonicalKey: id ? `ciee:${id}` : undefined,
+        externalId: id ?? undefined,
+      };
+    }
+    if (host.includes('superestagios.com.br')) {
+      const m = parsed.pathname.match(/\/vaga\/(\d+)/i);
+      return {
+        sourceLabel: 'Super Estágios (Manual)',
+        canonicalKey: m?.[1] ? `superestagios:${m[1]}` : undefined,
+        externalId: m?.[1],
+      };
+    }
+    if (host.includes('ielbahia.com.br')) {
+      const id = parsed.searchParams.get('id');
+      return {
+        sourceLabel: 'IEL Bahia (Manual)',
+        canonicalKey: id ? `iel:${id}` : undefined,
+        externalId: id ?? undefined,
+      };
+    }
+    if (host.includes('nube.com.br')) {
+      return { sourceLabel: 'Nube (Manual)' };
+    }
+    if (host.includes('linkedin.com')) {
+      const m = parsed.pathname.match(/\/jobs\/view\/(?:[^/]*-)?(\d{6,14})/i);
+      return {
+        sourceLabel: 'LinkedIn (Manual)',
+        canonicalKey: m?.[1] ? `linkedin:${m[1]}` : undefined,
+        externalId: m?.[1],
+      };
+    }
+    return { sourceLabel: 'Envio Manual' };
+  } catch {
+    return { sourceLabel: 'Envio Manual' };
+  }
+}
+
+interface ScrapedManualPage {
+  title?: string;
+  company?: string;
+  city?: string;
+  state?: string;
+  locationLabel?: string;
+  modality?: WorkModality;
+  stipend?: string;
+  benefits?: string;
+  schedule?: string;
+  description?: string;
+  requirements?: string;
+  url?: string;
+  externalId?: string;
+}
+
+function cleanGenericPageTitle(raw?: string): string | undefined {
+  const cleaned = (raw ?? '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*[|\-–]\s*(?:EMPREGARE\.com|Gupy|LinkedIn|CIEE|Nube|Super Est[aá]gios|Vagas\.com|Indeed|Glassdoor|InfoJobs).*$/i, '')
+    .replace(/^Vaga(?:\s+de)?\s+/i, '')
+    .trim();
+  if (!cleaned || cleaned.length < 3) return undefined;
+  if (/^(?:login|entrar|acesso negado|404|p[aá]gina n[aã]o encontrada|just a moment|cloudflare)/i.test(cleaned)) {
+    return undefined;
+  }
+  return cleaned;
+}
+
+function extractGenericJobPostingSalary(baseSalary: unknown): string | undefined {
+  if (!baseSalary || typeof baseSalary !== 'object') return undefined;
+  const obj = baseSalary as Record<string, unknown>;
+  const valNode = (obj.value ?? obj) as Record<string, unknown>;
+  const single = Number(valNode.value);
+  const minVal = Number(valNode.minValue);
+  const maxVal = Number(valNode.maxValue);
+  if (Number.isFinite(minVal) && Number.isFinite(maxVal) && maxVal >= 50) {
+    if (minVal >= 50 && minVal !== maxVal) {
+      return `${formatBrlCurrency(minVal)} a ${formatBrlCurrency(maxVal)}`;
+    }
+    return formatBrlCurrency(maxVal);
+  }
+  if (Number.isFinite(single) && single >= 50 && single <= 20_000) {
+    return formatBrlCurrency(single);
+  }
+  return undefined;
+}
+
+export function parseGenericJobPageHtml(html: string, pageUrl: string): ScrapedManualPage {
+  if (/empregare\.com/i.test(pageUrl)) {
+    return parseEmpregareDetailHtml(html, pageUrl);
+  }
+
+  const $ = load(html);
+  const out: ScrapedManualPage = {
+    url: $('link[rel="canonical"]').attr('href')?.trim() || pageUrl,
+  };
+
+  // 1. Standard Schema.org JobPosting JSON-LD (Gupy, LinkedIn, Vagas.com, Sólides, etc.)
+  $('script[type="application/ld+json"]').each((_, el) => {
+    if (out.title && out.description) return;
+    const raw = $(el).html()?.trim();
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      const nodes = Array.isArray(parsed) ? parsed : [parsed];
+      for (const node of nodes) {
+        if (!node || typeof node !== 'object') continue;
+        const rec = node as Record<string, unknown>;
+        if (rec['@type'] !== 'JobPosting') continue;
+
+        if (typeof rec.title === 'string' && rec.title.trim()) {
+          out.title = rec.title.trim();
+        }
+        const org = rec.hiringOrganization as Record<string, unknown> | undefined;
+        if (typeof org?.name === 'string' && org.name.trim()) {
+          out.company = org.name.trim();
+        }
+        const sal = extractGenericJobPostingSalary(rec.baseSalary);
+        if (sal) out.stipend = sal;
+        if (typeof rec.jobBenefits === 'string' && rec.jobBenefits.trim()) {
+          out.benefits = rec.jobBenefits.replace(/\s+/g, ' ').trim();
+        }
+        if (typeof rec.jobLocationType === 'string' && /telecommute/i.test(rec.jobLocationType)) {
+          out.modality = 'remoto';
+        }
+        const locs = Array.isArray(rec.jobLocation)
+          ? rec.jobLocation
+          : rec.jobLocation
+            ? [rec.jobLocation]
+            : [];
+        for (const loc of locs) {
+          if (!loc || typeof loc !== 'object') continue;
+          const addr = (loc as Record<string, unknown>).address as Record<string, unknown> | undefined;
+          if (!addr) continue;
+          const city = typeof addr.addressLocality === 'string' ? addr.addressLocality.trim() : '';
+          const state = typeof addr.addressRegion === 'string' ? addr.addressRegion.trim().toUpperCase() : '';
+          if (city || state) {
+            out.city = city;
+            out.state = state;
+            out.locationLabel = city && state ? `${city} - ${state}` : city || state;
+            break;
+          }
+        }
+        if (typeof rec.description === 'string' && rec.description.trim()) {
+          out.description = stripHtml(rec.description).slice(0, 2200);
+        }
+        if (typeof rec.url === 'string' && /^https?:\/\//i.test(rec.url)) {
+          out.url = rec.url.trim();
+        }
+      }
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+  });
+
+  // 2. Fallback to OpenGraph / H1 / <title> + body text metadata
+  if (!out.title) {
+    out.title =
+      cleanGenericPageTitle($('h1').first().text()) ||
+      cleanGenericPageTitle($('meta[property="og:title"]').attr('content')) ||
+      cleanGenericPageTitle($('title').first().text());
+  }
+
+  const ogDesc =
+    $('meta[property="og:description"]').attr('content')?.trim() ||
+    $('meta[name="description"]').attr('content')?.trim() ||
+    '';
+
+  $('script, style, nav, footer').remove();
+  const bodyText = ($('main').text() || $('body').text())
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, 5000);
+
+  const combinedText = [out.title, out.description, ogDesc, bodyText].filter(Boolean).join('\n');
+  const meta = extractJobMetadataFromText(combinedText);
+  if (!out.stipend) {
+    out.stipend = normalizeEmpregareStipend(ogDesc) ?? meta.stipend;
+  }
+  if (!out.benefits && meta.benefits) out.benefits = meta.benefits;
+  if (!out.schedule && meta.schedule) out.schedule = meta.schedule;
+  if (!out.description && ogDesc) out.description = ogDesc.slice(0, 1200);
+
+  if (!out.locationLabel || !out.modality || out.modality === 'nao_informado') {
+    const loc = extractManualLocation(combinedText);
+    if (!out.modality || out.modality === 'nao_informado') {
+      out.modality = loc.modality;
+    }
+    if (!out.locationLabel && loc.locationLabel !== 'Postada manualmente') {
+      out.locationLabel = loc.locationLabel;
+    }
+  }
+
+  return out;
+}
+
+export interface BuiltManualJobResult {
+  job: MatchedJob;
+  fetchedFromLink: boolean;
+  fetchWarning?: string;
+}
+
+/**
+ * Builds a fully formatted MatchedJob from a manual link and/or text by fetching and parsing
+ * the target job page (Empregare, Gupy, LinkedIn, or any Schema.org JobPosting/HTML page)
+ * and merging any optional notes provided by the admin.
+ */
+export async function buildManualMatchedJobFromInput(params: {
+  rawText: string;
+  urlOverride?: string;
+  store: ConfigStore;
+  fetchLink?: boolean;
+}): Promise<BuiltManualJobResult> {
+  const cfg = params.store.getConfig();
+  const urls = params.urlOverride ? [params.urlOverride] : extractExternalUrls(params.rawText);
+  const primaryUrl = urls[0] ?? '';
+
+  // Text typed by the user excluding URLs
+  const userNotes = params.rawText.replace(URL_REGEX, '').trim();
+  const hasUserText = userNotes.length >= 3;
+
+  let scrapedPage: ScrapedManualPage | null = null;
+  let fetchedFromLink = false;
+  let fetchWarning: string | undefined;
+
+  if (primaryUrl && params.fetchLink !== false) {
+    try {
+      const res = await fetchText(primaryUrl, { timeoutMs: 12_000 });
+      if (res.ok && res.text) {
+        const finalUrl = res.finalUrl || primaryUrl;
+        scrapedPage = parseGenericJobPageHtml(res.text, finalUrl);
+        if (scrapedPage.title || scrapedPage.description || scrapedPage.company) {
+          fetchedFromLink = true;
+        } else {
+          fetchWarning = 'A página não expôs metadados legíveis; usei o texto/link informado.';
+        }
+      } else {
+        fetchWarning = `Não foi possível ler a página (HTTP ${res.status}); usei o texto/link informado.`;
+      }
+    } catch (error) {
+      fetchWarning = `Falha ao abrir o link (${(error as Error).message}); usei o texto/link informado.`;
+    }
+  }
+
+  const finalUrl = scrapedPage?.url || primaryUrl || 'https://t.me';
+  const platform = detectManualPlatform(finalUrl || primaryUrl);
+
+  const explicitCompanyMatch = userNotes.match(/(?:^|\n)\s*(?:🏢\s*)?\*?empresa\s*:\*?\s*([^\n]{2,80})/i);
+  const explicitTitleMatch = userNotes.match(/(?:^|\n)\s*(?:🎓\s*)?\*?t[ií]tulo\s*:\*?\s*([^\n]{2,120})/i);
+
+  const company =
+    (explicitCompanyMatch ? cleanLine(explicitCompanyMatch[1]) : '') ||
+    scrapedPage?.company ||
+    inferCompanyFromUrl(finalUrl);
+
+  const userFirstLine = hasUserText ? extractManualTitle(userNotes, '', '') : '';
+  const isGenericFallbackTitle = /^Vaga de Estágio/i.test(userFirstLine);
+
+  const title =
+    (explicitTitleMatch ? cleanLine(explicitTitleMatch[1]) : '') ||
+    scrapedPage?.title ||
+    (!isGenericFallbackTitle && userFirstLine ? userFirstLine : '') ||
+    extractManualTitle(params.rawText, finalUrl, company);
+
+  const userMeta = hasUserText ? extractJobMetadataFromText(userNotes) : {};
+  const userLoc = hasUserText ? extractManualLocation(userNotes) : null;
+
+  const modality: WorkModality =
+    userLoc && userLoc.modality !== 'nao_informado'
+      ? userLoc.modality
+      : scrapedPage?.modality && scrapedPage.modality !== 'nao_informado'
+        ? scrapedPage.modality
+        : 'nao_informado';
+
+  const locationLabel =
+    (userLoc && userLoc.locationLabel !== 'Postada manualmente' ? userLoc.locationLabel : '') ||
+    scrapedPage?.locationLabel ||
+    (modality === 'remoto' ? 'Remoto' : 'Salvador / RMS');
+
+  const city =
+    scrapedPage?.city ||
+    (locationLabel.includes(' - ') ? locationLabel.split(' - ')[0].trim() : '');
+  const state =
+    scrapedPage?.state ||
+    (locationLabel.includes(' - ') ? locationLabel.split(' - ')[1].trim() : 'BA');
+
+  const stipend = userMeta.stipend || scrapedPage?.stipend;
+  const benefits = userMeta.benefits || scrapedPage?.benefits;
+  const schedule = userMeta.schedule || scrapedPage?.schedule;
+  const description = scrapedPage?.description || (hasUserText ? userNotes : undefined);
+  const requirements = scrapedPage?.requirements;
+
+  const courseDetectionSource = [title, requirements, description, userNotes]
+    .filter(Boolean)
+    .join('\n');
+  const detectedCourses = detectManualCourses(courseDetectionSource, params.store);
+  const matchedCourses =
+    detectedCourses.length === 1 && detectedCourses[0] === 'Divulgação Manual'
+      ? ['Envio Manual']
+      : detectedCourses;
+
+  const externalId =
+    platform.externalId ||
+    scrapedPage?.externalId ||
+    createHash('sha1').update(normalizeText(finalUrl || params.rawText)).digest('hex').slice(0, 16);
+
+  const jobKey =
+    platform.canonicalKey ||
+    (scrapedPage?.externalId && /empregare\.com/i.test(finalUrl)
+      ? `empregare:${scrapedPage.externalId}`
+      : `manual:${externalId}`);
+
+  const scraped: ScrapedJob = {
+    source: 'manual',
+    sourceLabel: platform.sourceLabel,
+    externalId,
+    title: truncateText(title, 120),
+    company,
+    city,
+    state,
+    locationLabel,
+    modality,
+    stipend,
+    benefits,
+    schedule,
+    description,
+    requirements,
+    url: finalUrl,
+  };
+
+  const job = decorateMatchedJob(
+    scraped,
+    {
+      jobKey,
+      matchedCourses,
+      matchedCity: city || locationLabel,
+      matchReason: fetchedFromLink
+        ? `Adicionada manualmente via link (${platform.sourceLabel})`
+        : 'Adicionada manualmente pelo administrador',
+    },
+    cfg.dispatch.template,
+    cfg.dispatch.telegramLinkLabel,
+    { showMissingCompensation: cfg.dispatch.showMissingCompensation },
+  );
+
+  return {
+    job,
+    fetchedFromLink,
+    fetchWarning,
   };
 }

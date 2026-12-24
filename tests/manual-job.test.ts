@@ -6,7 +6,9 @@ import test from 'node:test';
 import { ConfigStore } from '../src/config/store.js';
 import { DigestService } from '../src/services/digest.js';
 import {
+  buildManualMatchedJobFromInput,
   importManualJobsFromTranscript,
+  parseAddJobCommandInput,
   parseManualJobMessage,
   recordManualJobIfDetected,
   splitWhatsAppExportOrRawText,
@@ -240,6 +242,86 @@ test('importManualJobsFromTranscript parses WhatsApp export dates, preserves mul
     assert.equal(li.createdAt, '2026-12-19T17:22:00.000Z');
     assert.ok(li.matchedCourses.includes('Análise e Desenvolvimento de Sistemas (ADS)'));
   } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('parseAddJobCommandInput and buildManualMatchedJobFromInput scrape Empregare link and format normal template', async () => {
+  const parsedCmd = parseAddJobCommandInput(
+    'wa forcar https://www.empregare.com/pt-br/vaga-estagio-ads_190001\nhttps://www.empregare.com/pt-br/vaga-estagio-adm_190002',
+  );
+  assert.equal(parsedCmd.channel, 'whatsapp');
+  assert.equal(parsedCmd.force, true);
+  assert.equal(parsedCmd.previewOnly, false);
+  assert.deepEqual(parsedCmd.urls, [
+    'https://www.empregare.com/pt-br/vaga-estagio-ads_190001',
+    'https://www.empregare.com/pt-br/vaga-estagio-adm_190002',
+  ]);
+
+  const parsedPreview = parseAddJobCommandInput('previa https://www.empregare.com/v190001');
+  assert.equal(parsedPreview.previewOnly, true);
+  assert.equal(parsedPreview.channel, 'all');
+  assert.deepEqual(parsedPreview.urls, ['https://www.empregare.com/v190001']);
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bot-estagios-addvaga-'));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      `<html>
+        <head>
+          <link rel="canonical" href="https://www.empregare.com/pt-br/vaga-estagio-ads_190001" />
+          <meta property="og:description" content="Vaga Estágio ADS. R$ 1.300,00. Modalidade de trabalho Híbrido em Tech SSA" />
+          <script type="application/ld+json">${JSON.stringify({
+            '@context': 'http://schema.org',
+            '@type': 'JobPosting',
+            identifier: { value: '190001' },
+            title: 'Estágio em Desenvolvimento',
+            baseSalary: { currency: 'BRL', value: { value: 1300, unitText: 'MONTH' } },
+            jobBenefits: 'Vale-transporte, Vale-refeição',
+            hiringOrganization: { name: 'Tech SSA' },
+            jobLocation: [{ address: { addressLocality: 'Salvador', addressRegion: 'BA' } }],
+            description: '<p>Apoio em desenvolvimento web e sistemas.</p>',
+            url: 'https://www.empregare.com/pt-br/vaga-estagio-ads_190001',
+          })}</script>
+        </head>
+        <body>
+          <main>
+            <h1>Estágio em Desenvolvimento de Sistemas (ADS)</h1>
+            <p>Horário: 09:00h às 15:00h</p>
+            <h3>Requisitos</h3>
+            <p>Cursando Análise e Desenvolvimento de Sistemas ou Engenharia da Computação.</p>
+          </main>
+        </body>
+      </html>`,
+      { status: 200, headers: { 'content-type': 'text/html' } },
+    )) as typeof fetch;
+
+  try {
+    const store = new ConfigStore(path.join(tmpDir, 'db.json'));
+    await store.init();
+
+    const built = await buildManualMatchedJobFromInput({
+      rawText: 'https://www.empregare.com/pt-br/vaga-estagio-ads_190001',
+      store,
+    });
+
+    assert.equal(built.fetchedFromLink, true);
+    assert.equal(built.job.source, 'manual');
+    assert.equal(built.job.sourceLabel, 'Empregare (Manual)');
+    assert.equal(built.job.jobKey, 'empregare:190001');
+    assert.equal(built.job.title, 'Estágio em Desenvolvimento de Sistemas (ADS)');
+    assert.equal(built.job.company, 'Tech SSA');
+    assert.equal(built.job.locationLabel, 'Salvador - BA');
+    assert.equal(built.job.modality, 'hibrido');
+    assert.match(built.job.stipend ?? '', /1\.300,00/);
+    assert.equal(built.job.schedule, '09:00 às 15:00');
+    assert.ok(built.job.matchedCourses.includes('Análise e Desenvolvimento de Sistemas (ADS)'));
+    assert.ok(built.job.whatsappText.includes('🎓 *Estágio em Desenvolvimento de Sistemas (ADS)*'));
+    assert.ok(built.job.whatsappText.includes('🏢 *Empresa:* Tech SSA'));
+    assert.ok(built.job.whatsappText.includes('🔎 *Plataforma:* Empregare (Manual)'));
+    assert.ok(built.job.whatsappText.includes('https://www.empregare.com/pt-br/vaga-estagio-ads_190001'));
+  } finally {
+    globalThis.fetch = originalFetch;
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });

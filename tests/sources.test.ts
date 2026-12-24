@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mapCieeJob } from '../src/sources/ciee.js';
 import { extractJobsFromEmailText } from '../src/sources/email-alerts.js';
+import {
+  extractEmpregareIdFromUrl,
+  mapEmpregareJob,
+  normalizeEmpregareStipend,
+  parseEmpregareDetailHtml,
+} from '../src/sources/empregare.js';
 import { parseGupyNextData, resolveGupyCompanyName } from '../src/sources/gupy.js';
 import { mapIelJob } from '../src/sources/iel.js';
 import { parseLinkedInSearchCards } from '../src/sources/linkedin.js';
@@ -335,4 +341,105 @@ test('mapIelJob maps public IEL Bahia JSON payload, extracts courses/stipend, an
     'Comunicação Social',
     'Publicidade e Propaganda',
   ]);
+});
+
+test('mapEmpregareJob and parseEmpregareDetailHtml map public Empregare API & JobPosting HTML cleanly', () => {
+  assert.equal(
+    extractEmpregareIdFromUrl('https://www.empregare.com/pt-br/vaga-estagio-adm_190630'),
+    '190630',
+  );
+  assert.equal(extractEmpregareIdFromUrl('https://www.empregare.com/v186658?confirmar=1'), '186658');
+  assert.match(normalizeEmpregareStipend('R$ 0,01 até R$ 1.125,69') ?? '', /1\.125,69/);
+  assert.equal(normalizeEmpregareStipend('R$ 0,01 até R$ 1.125,69')?.includes('0,01'), false);
+
+  const mappedBa = mapEmpregareJob({
+    id: 190630,
+    url: 'vaga-estagio-em-administracao_190630',
+    titulo: 'Estágio em Administração e Ciências Contábeis',
+    chamada: 'Auxiliar na análise de processos administrativos e contábeis.',
+    salario: 'R$ 0,01 até R$ 1.125,69',
+    nivel: 'Estágio',
+    empresa: 'FUNASA/BA',
+    trabalhoRemoto: 'Presencial',
+    trabalhoRemotoTexto: 'Presencial',
+    recrutamentoCego: 'False',
+    cidades: ['Salvador, BA, BR'],
+    dataCadastro: '2026-11-27 00:00',
+    status: 'Aberta',
+  });
+  assert.ok(mappedBa);
+  assert.equal(mappedBa.source, 'empregare');
+  assert.equal(mappedBa.externalId, '190630');
+  assert.equal(mappedBa.city, 'Salvador');
+  assert.equal(mappedBa.state, 'BA');
+  assert.equal(mappedBa.locationLabel, 'Salvador - BA');
+  assert.equal(mappedBa.modality, 'presencial');
+  assert.match(mappedBa.stipend ?? '', /1\.125,69/);
+  assert.equal(mappedBa.url, 'https://www.empregare.com/pt-br/vaga-estagio-em-administracao_190630');
+
+  const mappedRemote = mapEmpregareJob({
+    id: 193366,
+    url: 'vaga-estagiario-de-dados_193366',
+    titulo: 'ESTAGIÁRIO DE DADOS',
+    salario: 'R$ 1.000,00',
+    empresa: 'Águia Branca',
+    trabalhoRemoto: 'TotalmenteRemoto',
+    trabalhoRemotoTexto: 'Totalmente Remoto',
+    cidades: ['Totalmente Remoto'],
+    status: 'Aberta',
+  });
+  assert.ok(mappedRemote);
+  assert.equal(mappedRemote.modality, 'remoto');
+  assert.equal(mappedRemote.locationLabel, 'Remoto');
+
+  const detailHtml = `
+    <html>
+      <head>
+        <link rel="canonical" href="https://www.empregare.com/pt-br/vaga-estagio-manutencao_186658" />
+        <meta property="og:description" content="Vaga de Estágio. R$ 1.193,40. Modalidade de trabalho Presencial em LIMIAR" />
+        <script type="application/ld+json">${JSON.stringify({
+          '@context': 'http://schema.org',
+          '@type': 'JobPosting',
+          identifier: { value: '186658' },
+          title: 'Estágio de Manutenção',
+          baseSalary: { currency: 'BRL', value: { value: 1193.4, unitText: 'MONTH' } },
+          jobBenefits: 'Refeição no local, Seguro de Vida, Vale-transporte',
+          hiringOrganization: { name: 'LIMIAR ALIMENTOS' },
+          jobLocation: [{ address: { addressLocality: 'Salvador', addressRegion: 'BA' } }],
+          description: '<p>Auxiliar na manutenção preventiva e corretiva.</p>',
+          url: 'https://www.empregare.com/pt-br/vaga-estagio-manutencao_186658',
+        })}</script>
+      </head>
+      <body>
+        <main>
+          <h1>Estágio de Manutenção - Engenharia Mecânica</h1>
+          <p>Horário: 08:00h às 13:00h</p>
+          <h3>Requisitos</h3>
+          <p>Cursando Engenharia Mecânica ou Controle e Automação.</p>
+          <h3>Benefícios</h3>
+          <p>Refeição no local · Vale-transporte</p>
+        </main>
+      </body>
+    </html>
+  `;
+  const detail = parseEmpregareDetailHtml(detailHtml, 'https://www.empregare.com/v186658');
+  assert.equal(detail.title, 'Estágio de Manutenção - Engenharia Mecânica');
+  assert.equal(detail.company, 'LIMIAR ALIMENTOS');
+  assert.equal(detail.locationLabel, 'Salvador - BA');
+  assert.equal(detail.modality, 'presencial');
+  assert.match(detail.stipend ?? '', /1\.193,40/);
+  assert.equal(detail.benefits, 'Refeição no local, Seguro de Vida, Vale-transporte');
+  assert.equal(detail.schedule, '08:00 às 13:00');
+  assert.match(detail.requirements ?? '', /Engenharia Mecânica/);
+
+  // Empregare email alert URLs are recognized too
+  const emailJobs = extractJobsFromEmailText({
+    uid: 99,
+    subject: 'Nova vaga de estágio em Salvador',
+    from: 'EMPREGARE <alertas@empregare.com>',
+    rawBody: 'Confira: https://www.empregare.com/pt-br/vaga-estagio-manutencao_186658',
+  });
+  assert.equal(emailJobs.length, 1);
+  assert.equal(emailJobs[0].sourceLabel, 'Empregare (E-mail)');
+  assert.equal(emailJobs[0].url, 'https://www.empregare.com/pt-br/vaga-estagio-manutencao_186658');
 });

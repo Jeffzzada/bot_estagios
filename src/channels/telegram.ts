@@ -6,7 +6,7 @@ import {
   RMS_CITIES,
 } from '../config/presets.js';
 import type { ConfigStore } from '../config/store.js';
-import type { DeliveryRecord, MatchedJob, ScrapedJob } from '../config/types.js';
+import type { DeliveryRecord, MatchedJob } from '../config/types.js';
 import type { DigestPeriod, DigestService } from '../services/digest.js';
 import {
   DuplicateJobError,
@@ -19,9 +19,13 @@ import {
   executeFilterCommand,
   runFilteredBatchSend,
 } from '../services/filter-commands.js';
-import { decorateMatchedJob, escapeTelegramHtml } from '../services/formatter.js';
-import { buildJobKey, resolveActiveCityRules, resolveActiveCourseRules } from '../services/matcher.js';
-import { recordManualJobIfDetected } from '../services/manual-job.js';
+import { escapeTelegramHtml } from '../services/formatter.js';
+import { resolveActiveCityRules, resolveActiveCourseRules } from '../services/matcher.js';
+import {
+  buildManualMatchedJobFromInput,
+  parseAddJobCommandInput,
+  recordManualJobIfDetected,
+} from '../services/manual-job.js';
 import { normalizeTelegramChatId, type MonitorService } from '../services/monitor.js';
 import { emitRuntimeLog } from '../services/runtime-monitor.js';
 import type { JobScannerService } from '../services/scanner.js';
@@ -32,8 +36,6 @@ export interface TelegramBotStatus {
   username?: string;
   lastError?: string;
 }
-
-const URL_REGEX = /https?:\/\/[^\s"'<>)]+/gi;
 
 export class TelegramService implements TelegramJobSender {
   private bot: Bot | null = null;
@@ -122,6 +124,7 @@ export class TelegramService implements TelegramJobSender {
       void bot.api
         .setMyCommands([
           { command: 'help', description: 'Mostra todos os comandos do bot' },
+          { command: 'addvaga', description: 'Lê link de vaga e abre prévia para envio' },
           { command: 'buscar', description: 'Busca vagas agora em Salvador e RMS' },
           { command: 'mandar', description: 'Envia só no WhatsApp os cursos pedidos' },
           { command: 'enviar', description: 'Envia vagas filtradas de curso/plataforma' },
@@ -457,7 +460,7 @@ export class TelegramService implements TelegramJobSender {
         return;
       }
       const waitMsg = await ctx.reply(
-        '🔎 Buscando vagas em Gupy, CIEE, Nube, Super Estágios e LinkedIn (Salvador & RMS)...',
+        '🔎 Buscando vagas em Gupy, CIEE, Nube, Super Estágios, IEL Bahia, Empregare e LinkedIn (Salvador & RMS)...',
       );
       try {
         const res = await this.scanner.runScan({ ignoreActiveHours: true });
@@ -481,6 +484,24 @@ export class TelegramService implements TelegramJobSender {
           { parse_mode: 'HTML' },
         );
       }
+    });
+
+    bot.command(['addvaga', 'vaga', 'postar', 'divulgar'], async (ctx) => {
+      if (!(await this.ensureAdmin(ctx))) return;
+      const arg = (ctx.message?.text ?? '')
+        .replace(/^\/(?:addvaga|vaga|postar|divulgar)(?:@\S+)?\s*/i, '')
+        .trim();
+      if (!arg) {
+        await ctx.reply(
+          '➕ <b>Adicionar vaga manual (lê o link automaticamente)</b>\n\n' +
+            'Use: <code>/addvaga https://www.empregare.com/...</code>\n' +
+            '• Pode enviar 1 ou vários links de uma vez (Empregare, Gupy, LinkedIn etc.)\n' +
+            '• Também pode colar o link direto aqui no privado do bot sem comando.',
+          { parse_mode: 'HTML' },
+        );
+        return;
+      }
+      await this.handleManualJobPreview(ctx, arg);
     });
 
     bot.command(['mandar', 'enviarwa'], async (ctx) => {
@@ -601,50 +622,7 @@ export class TelegramService implements TelegramJobSender {
       const rawText = msg.text ?? msg.caption ?? '';
       if (!rawText || rawText.startsWith('/')) return;
 
-      const urls = rawText.match(URL_REGEX) ?? [];
-      const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      const title = lines[0]?.slice(0, 120) || 'Vaga de Estágio';
-      const cfg = this.store.getConfig();
-
-      const scraped: ScrapedJob = {
-        source: 'monitor',
-        sourceLabel: 'Envio Manual',
-        externalId: `manual:${msg.message_id}`,
-        title,
-        company: '',
-        city: 'Salvador',
-        state: 'BA',
-        locationLabel: 'Salvador / RMS',
-        modality: /\b(remoto|home office)\b/i.test(rawText) ? 'remoto' : 'nao_informado',
-        description: rawText,
-        url: urls[0] ?? 'https://t.me',
-      };
-
-      const job = decorateMatchedJob(
-        scraped,
-        {
-          jobKey: buildJobKey(scraped),
-          matchedCourses: ['Envio Manual'],
-          matchReason: 'Envio manual pelo administrador',
-        },
-        cfg.dispatch.template,
-        cfg.dispatch.telegramLinkLabel,
-      );
-
-      const key = this.savePendingJob(job);
-      const kb = new InlineKeyboard()
-        .text('🚀 Enviar Telegram + WhatsApp', `job:both:${key}`)
-        .row()
-        .text('✈️ Só Telegram', `job:tg:${key}`)
-        .text('💬 Só WhatsApp', `job:wa:${key}`)
-        .row()
-        .text('❌ Cancelar', `job:cancel:${key}`);
-
-      await ctx.reply(`<b>Prévia da Vaga</b>\n\n${job.telegramHtml}`, {
-        parse_mode: 'HTML',
-        reply_markup: kb,
-        link_preview_options: { is_disabled: true },
-      });
+      await this.handleManualJobPreview(ctx, rawText);
     });
 
     bot.on('callback_query:data', async (ctx) => {
@@ -929,6 +907,72 @@ export class TelegramService implements TelegramJobSender {
         reply_markup: view.keyboard,
       })
       .catch(() => {});
+  }
+
+  private async handleManualJobPreview(
+    ctx: import('grammy').Context,
+    rawInput: string,
+  ): Promise<void> {
+    const parsed = parseAddJobCommandInput(rawInput);
+    const nonUrlChars = parsed.cleanedBody.replace(/https?:\/\/[^\s"'<>)]+/gi, '').replace(/\s+/g, '');
+    const multiUrlItems =
+      parsed.urls.length > 1 && nonUrlChars.length < 15
+        ? parsed.urls.map((u) => ({ rawText: u, urlOverride: u }))
+        : [{ rawText: parsed.cleanedBody || rawInput, urlOverride: undefined }];
+
+    const waitMsg = await ctx.reply(
+      multiUrlItems.length > 1
+        ? `🔎 Lendo ${multiUrlItems.length} links de vagas e formatando...`
+        : '🔎 Lendo link da vaga e formatando...',
+    );
+
+    let deletedWait = false;
+    for (const item of multiUrlItems) {
+      const built = await buildManualMatchedJobFromInput({
+        rawText: item.rawText,
+        urlOverride: item.urlOverride,
+        store: this.store,
+      });
+
+      const key = this.savePendingJob(built.job);
+      const kb = new InlineKeyboard()
+        .text('🚀 Enviar Telegram + WhatsApp', `job:both:${key}`)
+        .row()
+        .text('✈️ Só Telegram', `job:tg:${key}`)
+        .text('💬 Só WhatsApp', `job:wa:${key}`)
+        .row()
+        .text('❌ Cancelar', `job:cancel:${key}`);
+
+      const statusNote = built.fetchWarning
+        ? `\n<i>⚠️ ${escapeTelegramHtml(built.fetchWarning)}</i>`
+        : built.fetchedFromLink
+          ? '\n<i>✅ Dados lidos automaticamente do link.</i>'
+          : '';
+
+      const previewHtml = `<b>Prévia da Vaga</b>${statusNote}\n\n${built.job.telegramHtml}`;
+      if (!deletedWait) {
+        deletedWait = true;
+        await ctx.api
+          .editMessageText(waitMsg.chat.id, waitMsg.message_id, previewHtml, {
+            parse_mode: 'HTML',
+            reply_markup: kb,
+            link_preview_options: { is_disabled: true },
+          })
+          .catch(async () => {
+            await ctx.reply(previewHtml, {
+              parse_mode: 'HTML',
+              reply_markup: kb,
+              link_preview_options: { is_disabled: true },
+            });
+          });
+      } else {
+        await ctx.reply(previewHtml, {
+          parse_mode: 'HTML',
+          reply_markup: kb,
+          link_preview_options: { is_disabled: true },
+        });
+      }
+    }
   }
 
   private async handleTelegramBatchCommand(

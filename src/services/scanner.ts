@@ -9,6 +9,7 @@ import type {
 } from '../config/types.js';
 import { scanCiee } from '../sources/ciee.js';
 import { scanEmailAlerts } from '../sources/email-alerts.js';
+import { scanEmpregare } from '../sources/empregare.js';
 import { scanGupy } from '../sources/gupy.js';
 import { scanIel } from '../sources/iel.js';
 import { scanLinkedIn } from '../sources/linkedin.js';
@@ -51,6 +52,7 @@ export interface SourceRunners {
   ) => Promise<{ jobs: ScrapedJob[]; warning?: string }>;
   superestagios: (search: SearchSettings, isSeen: (id: string) => boolean) => Promise<ScrapedJob[]>;
   iel: (search: SearchSettings) => Promise<ScrapedJob[]>;
+  empregare: (search: SearchSettings, isSeen: (id: string) => boolean) => Promise<ScrapedJob[]>;
   email: (search: SearchSettings) => Promise<ScrapedJob[]>;
 }
 
@@ -61,6 +63,7 @@ const DEFAULT_RUNNERS: SourceRunners = {
   linkedin: scanLinkedIn,
   superestagios: scanSuperEstagios,
   iel: scanIel,
+  empregare: scanEmpregare,
   email: scanEmailAlerts,
 };
 
@@ -255,6 +258,16 @@ export class JobScannerService {
         label: 'IEL Bahia',
         enabled: effectiveSearch.sources.iel.enabled,
         run: async () => ({ jobs: await this.runners.iel(effectiveSearch) }),
+      },
+      {
+        id: 'empregare',
+        label: 'Empregare',
+        enabled: effectiveSearch.sources.empregare?.enabled ?? true,
+        run: async () => ({
+          jobs: await this.runners.empregare(effectiveSearch, (extId) =>
+            this.store.isJobSeen(`empregare:${extId}`, config.dispatch.dedupRetentionDays),
+          ),
+        }),
       },
       {
         id: 'email',

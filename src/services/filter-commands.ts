@@ -562,6 +562,7 @@ const PLATFORM_TOKENS: Record<string, JobSourceId> = {
   se: 'superestagios',
   iel: 'iel',
   ielbahia: 'iel',
+  empregare: 'empregare',
   email: 'email',
 };
 
@@ -818,9 +819,10 @@ export function buildBotHelpText(channel: 'telegram' | 'whatsapp'): string {
     return (
       `🎓 <b>EstágioBot (Salvador &amp; RMS) — Central de Ajuda</b>\n\n` +
       `<b>🔎 Busca &amp; Envio:</b>\n` +
-      `/buscar — Faz uma varredura imediata em Gupy, CIEE, Nube, Super Estágios, IEL Bahia e LinkedIn\n` +
-      `/mandar &lt;cursos&gt; — Envia <b>somente no WhatsApp</b> só os cursos pedidos (ex: <code>/mandar ads, farmacia</code>, <code>/mandar ads gupy</code>, <code>/mandar forcar ads</code>)\n` +
-      `/enviar &lt;curso/plataforma&gt; — Dispara vagas filtradas em todos os canais (aceita <code>whatsapp</code>, <code>ads, contabeis</code>, <code>forcar</code>)\n` +
+      `/buscar — Faz uma varredura imediata em Gupy, CIEE, Nube, Super Estágios, IEL Bahia, Empregare e LinkedIn\n` +
+      `/addvaga &lt;link ou texto&gt; — Lê a página do link (Empregare, Gupy, LinkedIn etc.), formata no padrão e abre prévia para envio\n` +
+      `/mandar &lt;cursos&gt; — Envia <b>somente no WhatsApp</b> só os cursos pedidos (ex: <code>/mandar ads, farmacia</code>, <code>/mandar ads empregare</code>, <code>/mandar forcar ads</code>)\n` +
+      `/enviar &lt;curso/plataforma&gt; — Dispara vagas filtradas em todos os canais (aceita <code>whatsapp</code>, <code>empregare</code>, <code>ads, contabeis</code>, <code>forcar</code>)\n` +
       `/resumo — Gera prévia do resumo (<code>diario</code>, <code>semanal</code> ou <code>mensal</code>)\n\n` +
       `<b>🎓 Editar Cursos &amp; Cidades (RMS) à distância:</b>\n` +
       `/editarcursos — Botões interativos (✅/⬜) para ligar/desligar cursos\n` +
@@ -853,11 +855,14 @@ export function buildBotHelpText(channel: 'telegram' | 'whatsapp'): string {
     `• \`!mandar ads, farmacia\` — Envia só esses cursos (pode separar por vírgula)\n` +
     `• \`!mandar ads gupy\` | \`!mandar aqui ads\` | \`!mandar forcar ads\`\n` +
     `• \`!curso somente ads, farmacia\` — Deixa o filtro automático só nesses cursos\n\n` +
+    `*➕ Adicionar & Enviar Vaga Manual (lê o link sozinho):*\n` +
+    `• \`!addvaga <link>\` — Lê o link (Empregare, Gupy, LinkedIn etc.), formata e envia nos grupos ativos\n` +
+    `• \`!addvaga wa <link>\` | \`!addvaga tg <link>\` | \`!addvaga previa <link>\` | \`!addvaga forcar <link>\`\n` +
+    `• _(Aceita 1 ou mais links de uma vez, e texto opcional junto se quiser complementar)_\n\n` +
     `*🔎 Busca & Outros Envios:*\n` +
-    `• \`!buscar\` — Varredura imediata em Gupy, CIEE, Nube, Super Estágios, IEL Bahia e LinkedIn\n` +
-    `• \`!enviar <curso/plataforma>\` — Dispara em todos os canais ativos\n` +
-    `• \`!resumo\` — Resumo diário (ou \`!resumo semanal\` / \`!resumo mensal\`)\n` +
-    `• \`!lerhistorico\` — Puxa mensagens antigas do grupo para registrar vagas manuais\n\n` +
+    `• \`!buscar\` — Varredura imediata em Gupy, CIEE, Nube, Super Estágios, IEL Bahia, Empregare e LinkedIn\n` +
+    `• \`!enviar <curso/plataforma>\` — Dispara em todos os canais ativos (ex.: \`!enviar empregare\`)\n` +
+    `• \`!resumo\` — Resumo diário (ou \`!resumo semanal\` / \`!resumo mensal\`)\n\n` +
     `*🎓 Editar Cursos & Cidades (RMS):*\n` +
     `• \`!cursos\` — Lista os cursos e cidades ativos\n` +
     `• \`!curso add <c1, c2>\` | \`!cursos del <c1, c2>\` | \`!curso padrao\`\n` +

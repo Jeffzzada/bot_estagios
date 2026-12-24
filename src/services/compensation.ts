@@ -116,11 +116,11 @@ export function extractScheduleFromText(text: string): string | undefined {
   if (!text) return undefined;
 
   const timeRange = text.match(
-    /(?:hor[aá]rio\s*[:\-–]?\s*)?(?:das\s*)?(\d{1,2}[h:]\d{0,2})\s*(?:[àa]s|at[eé]|-|–)\s*(\d{1,2}[h:]\d{0,2})/i,
+    /(?:hor[aá]rio\s*[:\-–]?\s*)?(?:das\s*)?\b(\d{1,2}(?::\d{2}h?|h\d{0,2}))\s*(?:[àa]s|at[eé]|-|–)\s*(\d{1,2}(?::\d{2}h?|h\d{0,2}))\b/i,
   );
   if (timeRange) {
     const normTime = (v: string) => {
-      const m = v.match(/^(\d{1,2})[h:](\d{0,2})$/i);
+      const m = v.match(/^(\d{1,2})[h:](\d{0,2})h?$/i);
       if (!m) return null;
       const hh = Number(m[1]);
       const mm = Number(m[2] || '0');

@@ -12,7 +12,7 @@
       <span class="brand-icon">🎓</span>
       <div>
         <h1>EstágioBot — Salvador &amp; RMS</h1>
-        <p>Gupy, CIEE, Nube, Super Estágios, LinkedIn + Canais/E-mail • Alertas no Telegram e WhatsApp</p>
+        <p>Gupy, CIEE, Nube, Super Estágios, IEL Bahia, Empregare, LinkedIn + Canais/E-mail • Alertas no Telegram e WhatsApp</p>
       </div>
     </div>
     <div class="status-pills">
@@ -92,6 +92,7 @@
               <option value="nube">Nube</option>
               <option value="superestagios">Super Estágios</option>
               <option value="iel">IEL Bahia</option>
+              <option value="empregare">Empregare</option>
               <option value="linkedin">LinkedIn</option>
               <option value="email">Alertas E-mail</option>
             </select>
@@ -307,6 +308,21 @@
             <label class="checkbox" style="margin-top: 24px;">
               <input id="src-iel-superior" type="checkbox" checked />
               <span>Somente Nível Superior / Graduação</span>
+            </label>
+          </div>
+
+          <label class="checkbox" style="margin-top: 12px;">
+            <input id="src-empregare-enabled" type="checkbox" checked />
+            <span><strong>Empregare</strong> (<code>empregare.com</code> — Bahia + Remoto, sem login)</span>
+          </label>
+          <div class="grid-2-tight">
+            <label class="field">
+              <span>Máx. páginas (Empregare)</span>
+              <input id="src-empregare-pages" type="number" min="1" max="6" value="3" />
+            </label>
+            <label class="checkbox" style="margin-top: 24px;">
+              <input id="src-empregare-details" type="checkbox" checked />
+              <span>Ler detalhes/requisitos/benefícios das novas</span>
             </label>
           </div>
         </div>

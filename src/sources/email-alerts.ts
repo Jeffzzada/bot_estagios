@@ -5,7 +5,7 @@ import { emitRuntimeLog } from '../services/runtime-monitor.js';
 import { stripHtml } from '../services/text-utils.js';
 
 const JOB_ALERT_URL_PATTERN =
-  /https?:\/\/(?:[a-z0-9-]+\.)?(?:linkedin\.com\/(?:comm\/)?jobs\/view|gupy\.io\/job|portal\.ciee\.org\.br\/quero-uma-vaga|nube\.com\.br\/detalhes-vaga|superestagios\.com\.br\/vaga\/\d+)[^\s"'<>)]*/gi;
+  /https?:\/\/(?:[a-z0-9-]+\.)?(?:linkedin\.com\/(?:comm\/)?jobs\/view|gupy\.io\/job|portal\.ciee\.org\.br\/quero-uma-vaga|nube\.com\.br\/detalhes-vaga|superestagios\.com\.br\/vaga\/\d+|empregare\.com\/(?:(?:pt-br|en-us|es-cl)\/)?(?:vaga-[^\s"'<>)]+|v\d+))[^\s"'<>)]*/gi;
 
 export function decodeQuotedPrintable(input: string): string {
   const unfolded = input.replace(/=\r?\n/g, '');
@@ -84,6 +84,7 @@ function detectSourceLabelFromEmail(from: string, subject: string, url: string):
   if (combined.includes('ciee')) return 'CIEE (E-mail)';
   if (combined.includes('nube')) return 'Nube (E-mail)';
   if (combined.includes('superestagios')) return 'Super Estágios (E-mail)';
+  if (combined.includes('empregare')) return 'Empregare (E-mail)';
   if (combined.includes('gupy')) return 'Gupy (E-mail)';
   return 'Alerta de E-mail';
 }
@@ -192,7 +193,7 @@ export async function scanEmailAlerts(search: SearchSettings): Promise<ScrapedJo
         const rawBody = msg.source.toString('utf-8');
 
         const isJobMail =
-          /linkedin|ciee|nube|gupy|est[aá]gio|vaga/i.test(`${subject} ${from}`);
+          /linkedin|ciee|nube|gupy|empregare|est[aá]gio|vaga/i.test(`${subject} ${from}`);
         if (!isJobMail) continue;
 
         const extracted = extractJobsFromEmailText({
