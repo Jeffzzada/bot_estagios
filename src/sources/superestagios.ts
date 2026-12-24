@@ -21,11 +21,27 @@ export interface SuperEstagiosDetail {
   description?: string;
 }
 
-function detectModality(text: string): WorkModality {
-  const norm = normalizeText(text);
-  if (/\b(remoto|home office|teletrabalho|100% remoto)\b/.test(norm)) return 'remoto';
-  if (/\b(hibrido)\b/.test(norm)) return 'hibrido';
+const NON_MODALITY_REMOTE_PHRASES =
+  /\b(?:acesso\s+remoto|suporte\s+(?:t[eé]cnico\s+)?remoto|atendimento\s+remoto|monitoramento\s+remoto|manuten[cç][aã]o\s+remota|conex[aã]o\s+remota|comando\s+remoto|configura[cç][oõ]es?\s+(?:simples\s+)?via\s+acesso\s+remoto|presencial\s+ou\s+remoto)\b/gi;
+
+const EXPLICIT_REMOTE_WORK_PATTERN =
+  /\b(?:100%\s*remoto|totalmente\s+remoto|trabalho\s+remoto|modalidade\s+remota|regime\s+remoto|atua[cç][aã]o\s+remota|vaga\s+remota|home\s+office|teletrabalho)\b/;
+
+export function detectSuperEstagiosModality(text: string, options?: { isLocationOrTitle?: boolean }): WorkModality {
+  const cleaned = text.replace(NON_MODALITY_REMOTE_PHRASES, ' ');
+  const norm = normalizeText(cleaned);
+  if (EXPLICIT_REMOTE_WORK_PATTERN.test(norm)) return 'remoto';
+  if (options?.isLocationOrTitle && /\bremoto\b/.test(norm)) return 'remoto';
+  if (/\bhibrido\b/.test(norm)) return 'hibrido';
   return 'presencial';
+}
+
+function cleanPlaceholderInfo(raw: string): string {
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned || /^(?:n[aã]o\s+(?:possui|informad|h[aá]|tem)\b.*|-)$/i.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
 }
 
 function cleanCompanyName(raw: string): string {
@@ -131,7 +147,9 @@ export function parseSuperEstagiosCards(
       (Number.isFinite(dataBolsa) && dataBolsa > 0 ? formatBrlCurrency(dataBolsa) : undefined) ??
       cleanStipendText(bolsaEl.text());
 
-    const modality = detectModality(`${rawCourseTitle} ${locationLabel}`);
+    const modality = detectSuperEstagiosModality(`${rawCourseTitle} ${locationLabel}`, {
+      isLocationOrTitle: true,
+    });
     const fullUrl = href.startsWith('http')
       ? href
       : `${SUPERESTAGIOS_BASE_URL}/vaga/${externalId}`;
@@ -240,10 +258,9 @@ export function parseSuperEstagiosDetail(html: string): SuperEstagiosDetail {
   )
     .replace(/^Atividades a serem desenvolvidas:\s*/i, '')
     .trim();
-  const extraInfo = (fields.get('informacoes adicionais') ?? '').trim();
+  const extraInfo = cleanPlaceholderInfo(fields.get('informacoes adicionais') ?? '');
 
   const descParts = [
-    courses ? `Cursos aceitos: ${courses}` : '',
     rawActivities,
     extraInfo,
   ].filter(Boolean);
@@ -371,8 +388,14 @@ export async function scanSuperEstagios(
       }
       if (det.description) {
         job.description = det.description;
-        const detMod = detectModality(det.description);
-        if (detMod !== 'presencial') job.modality = detMod;
+        const detMod = detectSuperEstagiosModality(det.description);
+        const hasPhysicalAttendance =
+          Boolean(det.neighborhood) && Boolean(det.benefits && /aux[ií]lio\s+transporte/i.test(det.benefits));
+        if (detMod === 'hibrido') {
+          job.modality = 'hibrido';
+        } else if (detMod === 'remoto' && !hasPhysicalAttendance) {
+          job.modality = 'remoto';
+        }
       }
 
       detailCount += 1;

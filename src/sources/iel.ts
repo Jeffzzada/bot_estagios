@@ -99,6 +99,47 @@ function cleanIelCompany(raw: IelJobRaw): string {
   return name;
 }
 
+const PRESERVED_ACRONYMS = new Set([
+  'TI', 'CRM', 'ERP', 'IA', 'SQL', 'SAP', 'BI', 'RH', 'DP', 'UI', 'UX', 'HTML', 'CSS', 'API',
+  'KPI', 'QA', 'GLP', 'PDF', 'PEIEX', 'SEBRAE', 'SENAI', 'SESI', 'IEL', 'FIEB', 'LGPD', 'TOTVS',
+  'SGFO', 'MS', 'OKR', 'B2B', 'B2C', 'CLT', 'PCD', 'MKT', 'ADM', 'APEX', 'BA', 'SSA',
+]);
+
+function formatIelReadableText(raw: string): string {
+  const cleaned = raw
+    .replace(/\r?\n+/g, ' ')
+    .replace(/[•|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+;/g, ';')
+    .replace(/^[-–•\s]+/, '')
+    .trim();
+  if (!cleaned) return '';
+
+  // Only convert if the text is predominantly ALL CAPS
+  const letters = cleaned.match(/[A-Za-zÀ-ÿ]/g) ?? [];
+  const upper = cleaned.match(/[A-ZÀ-Ý]/g) ?? [];
+  if (letters.length === 0 || upper.length / letters.length < 0.75) {
+    return cleaned;
+  }
+
+  const lower = cleaned.toLowerCase();
+  const sentenceCased = lower.replace(/(^|[.!?;\n]\s+)([a-zà-ÿ])/g, (_, sep: string, ch: string) => {
+    return `${sep}${ch.toUpperCase()}`;
+  });
+  return sentenceCased.replace(/\b([a-zà-ÿ]{2,6})\b/gi, (word) => {
+    const up = word.toUpperCase();
+    return PRESERVED_ACRONYMS.has(up) ? up : word;
+  });
+}
+
+function cleanIelBenefits(raw?: string | null): string | undefined {
+  const cleaned = (raw ?? '').replace(/\s+/g, ' ').replace(/^[-–\s/]+|[-–\s/]+$/g, '').trim();
+  if (!cleaned || /^(?:n[aã]o\s+(?:informad|possui|h[aá])|nenhum|sem\s+benef)/i.test(cleaned)) {
+    return undefined;
+  }
+  return cleaned;
+}
+
 function isHigherEducationEligible(levels: string[]): boolean {
   if (levels.length === 0) return true;
   return levels.some((lvl) =>
@@ -126,7 +167,9 @@ export function mapIelJob(
     ),
   ];
 
-  if ((options?.higherEducationOnly ?? true) && !isHigherEducationEligible(levels)) {
+  const higherOnly = options?.higherEducationOnly ?? true;
+  const acceptsHigher = isHigherEducationEligible(levels);
+  if (higherOnly && !acceptsHigher) {
     return null;
   }
 
@@ -149,13 +192,18 @@ export function mapIelJob(
         ? `${city} - BA`
         : 'Bahia';
 
-  const courses = [
+  const rawCourses = [
     ...new Set(
       (raw.vagaCurso ?? [])
         .map((c) => (c.nomeCurso ?? '').replace(/\s+/g, ' ').trim())
         .filter(Boolean),
     ),
   ];
+  // IEL sometimes attaches "TÉCNICO EM ..." entries to 100% GRADUAÇÃO jobs
+  const courses =
+    higherOnly && levels.length > 0
+      ? rawCourses.filter((c) => !/^t[eé]cnico\s+em\b/i.test(c))
+      : rawCourses;
 
   const reqParts: string[] = [];
   if (courses.length > 0) reqParts.push(`Cursos: ${courses.join(', ')}`);
@@ -164,14 +212,12 @@ export function mapIelJob(
   if (raw.requisitos?.trim()) reqParts.push(raw.requisitos.trim());
   const requirements = reqParts.join(' • ') || undefined;
 
-  const descParts = [
-    raw.areaAtuacao ? `Área: ${raw.areaAtuacao.trim()}` : '',
-    raw.atividades?.trim() ?? '',
-  ].filter(Boolean);
-  const description = descParts.join(' • ') || undefined;
+  const formattedActivities = raw.atividades ? formatIelReadableText(raw.atividades) : '';
+  const areaText = raw.areaAtuacao ? formatIelReadableText(raw.areaAtuacao) : '';
+  const description = formattedActivities || (areaText ? `Área: ${areaText}` : undefined);
 
   const fallbackMeta = extractJobMetadataFromText(`${description ?? ''}\n${requirements ?? ''}`);
-  const benefits = raw.beneficios?.replace(/\s+/g, ' ').trim() || fallbackMeta.benefits;
+  const benefits = cleanIelBenefits(raw.beneficios) ?? fallbackMeta.benefits;
   const schedule = raw.horario?.replace(/\s+/g, ' ').trim() || fallbackMeta.schedule;
   const stipend = formatIelStipend(raw.valor) ?? fallbackMeta.stipend;
   const url =

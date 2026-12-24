@@ -53,7 +53,16 @@ export function escapeTelegramHtml(text: string): string {
 }
 
 function resolveConditionals(template: string, vars: JobTemplateVariables): string {
-  return template.replace(
+  // Remove the entire line (including newline) when a standalone conditional evaluates empty
+  const withoutEmptyLines = template.replace(
+    /^[ \t]*\{\{#(\w+)\}\}([\s\S]*?)\{\{\/\1\}\}[ \t]*(?:\r?\n|$)/gm,
+    (_, key: string, inner: string) => {
+      const value = vars[key as keyof JobTemplateVariables];
+      return value && value.trim() ? `${inner}\n` : '';
+    },
+  );
+
+  return withoutEmptyLines.replace(
     /\{\{#(\w+)\}\}([\s\S]*?)\{\{\/\1\}\}/g,
     (_, key: string, inner: string) => {
       const value = vars[key as keyof JobTemplateVariables];

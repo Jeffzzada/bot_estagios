@@ -6,6 +6,7 @@ import { parseGupyNextData, resolveGupyCompanyName } from '../src/sources/gupy.j
 import { mapIelJob } from '../src/sources/iel.js';
 import { parseLinkedInSearchCards } from '../src/sources/linkedin.js';
 import {
+  detectSuperEstagiosModality,
   parseSuperEstagiosCards,
   parseSuperEstagiosDetail,
 } from '../src/sources/superestagios.js';
@@ -208,6 +209,22 @@ test('parseSuperEstagiosDetail extracts benefits, transport allowance, neighborh
   assert.equal(det.schedule, 'Das 13:00 até 17:00 (Vespertino - 4 horas diárias)');
   assert.match(det.requirements ?? '', /Entre o 5º e o 9º período/);
   assert.match(det.description ?? '', /Apoio em engenharia hospitalar/);
+  assert.equal(det.description?.includes('Cursos aceitos:'), false);
+
+  // "acesso remoto" / "presencial ou remoto" inside duties must NOT flip an on-site job to remote
+  assert.equal(
+    detectSuperEstagiosModality('Prestar suporte via acesso remoto (roteadores, Wi-Fi).'),
+    'presencial',
+  );
+  assert.equal(
+    detectSuperEstagiosModality('Suporte técnico aos colaboradores (presencial ou remoto).'),
+    'presencial',
+  );
+  assert.equal(
+    detectSuperEstagiosModality('Modalidade de trabalho: 100% remoto (home office).'),
+    'remoto',
+  );
+  assert.equal(detectSuperEstagiosModality('Regime híbrido em Salvador.'), 'hibrido');
 });
 
 test('mapIelJob maps public IEL Bahia JSON payload, extracts courses/stipend, and respects higherEducationOnly', () => {
@@ -263,4 +280,29 @@ test('mapIelJob maps public IEL Bahia JSON payload, extracts courses/stipend, an
   assert.ok(techAllowed);
   assert.equal(techAllowed.company, '');
   assert.equal(techAllowed.stipend, undefined);
+
+  // Graduação job must strip stray "TÉCNICO EM ..." courses and prioritize readable activities over "Área:"
+  const sebraeRaw = {
+    numeroVaga: 29065,
+    tipoVaga: 'Estágio',
+    modalidade: 'Presencial',
+    tituloVaga: 'Oportunidade na área Contábil ',
+    cidade: 'SALVADOR',
+    empresa: 'SEBRAE',
+    valor: '1.621,00',
+    beneficios: '',
+    horario: '13:30 às 17:30',
+    areaAtuacao: 'ADMINISTRATIVO, ECONOMIA, CONTABILIDADE',
+    atividades: 'APOIO AO LANÇAMENTO DE CONSULTORIAS EM TI E CRM.',
+    vagaNivelCurso: [{ nivelNome: 'GRADUAÇÃO' }],
+    vagaCurso: [
+      { nomeCurso: 'CIÊNCIAS CONTÁBEIS' },
+      { nomeCurso: 'TÉCNICO EM ADMINISTRAÇÃO' },
+    ],
+  };
+  const sebraeMapped = mapIelJob(sebraeRaw, { higherEducationOnly: true });
+  assert.ok(sebraeMapped);
+  assert.equal(sebraeMapped.requirements?.includes('TÉCNICO EM ADMINISTRAÇÃO'), false);
+  assert.equal(sebraeMapped.description?.startsWith('Área:'), false);
+  assert.match(sebraeMapped.description ?? '', /Apoio ao lançamento de consultorias em TI e CRM\./);
 });
