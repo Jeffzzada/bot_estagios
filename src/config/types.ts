@@ -221,6 +221,7 @@ export interface ScrapedJob {
   schedule?: string;
   description?: string;
   requirements?: string;
+  displayCourses?: string[];
   url: string;
   publishedAt?: string;
   deadlineAt?: string;

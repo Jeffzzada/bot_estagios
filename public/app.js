@@ -265,7 +265,7 @@ function renderPreviewJobs() {
               ${esc(j.title)} <span class="badge">${esc(j.sourceLabel)}</span> ${statusBadge}
             </div>
             <div class="list-item-sub">
-              <strong>Cursos:</strong> ${esc((j.matchedCourses || []).join(', '))}<br/>
+              <strong>Cursos:</strong> ${esc((j.displayCourses?.length ? j.displayCourses : j.matchedCourses || []).join(', '))}<br/>
               ${j.company ? `<strong>Empresa:</strong> ${esc(j.company)} • ` : ''}
               <strong>Local:</strong> ${esc(j.locationLabel)} (${esc(j.modality)})
               ${j.schedule ? ` • <strong>Horário:</strong> ${esc(j.schedule)}` : ''}<br/>

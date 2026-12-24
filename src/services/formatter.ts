@@ -126,6 +126,7 @@ export function buildJobTemplateVariables(
     | 'schedule'
     | 'description'
     | 'requirements'
+    | 'displayCourses'
     | 'sourceLabel'
     | 'url'
   > & { matchedCourses?: string[] },
@@ -134,10 +135,11 @@ export function buildJobTemplateVariables(
   const summarySource = [job.description, job.requirements]
     .filter((v): v is string => Boolean(v && v.trim()))
     .join(' • ');
+  const courseList = job.displayCourses?.length ? job.displayCourses : job.matchedCourses;
 
   return {
     titulo: job.title,
-    cursos: job.matchedCourses?.length ? job.matchedCourses.join(', ') : undefined,
+    cursos: courseList?.length ? courseList.join(', ') : undefined,
     empresa: job.company || undefined,
     local: job.locationLabel || undefined,
     modalidade: formatModalityLabel(job.modality),

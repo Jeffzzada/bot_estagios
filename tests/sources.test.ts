@@ -293,10 +293,13 @@ test('mapIelJob maps public IEL Bahia JSON payload, extracts courses/stipend, an
     beneficios: '',
     horario: '13:30 às 17:30',
     areaAtuacao: 'ADMINISTRATIVO, ECONOMIA, CONTABILIDADE',
+    preRequisitos:
+      '- Estar cursando o ensino Superior Administração, Ciências Contábeis ou Economia a partir 2º ao 4º semestre;',
     atividades: 'APOIO AO LANÇAMENTO DE CONSULTORIAS EM TI E CRM.',
     vagaNivelCurso: [{ nivelNome: 'GRADUAÇÃO' }],
     vagaCurso: [
       { nomeCurso: 'CIÊNCIAS CONTÁBEIS' },
+      { nomeCurso: 'ADMINISTRAÇÃO COM HABILITAÇÃO EM ADMINISTRAÇÃO DE EMPRESAS' },
       { nomeCurso: 'TÉCNICO EM ADMINISTRAÇÃO' },
     ],
   };
@@ -305,4 +308,31 @@ test('mapIelJob maps public IEL Bahia JSON payload, extracts courses/stipend, an
   assert.equal(sebraeMapped.requirements?.includes('TÉCNICO EM ADMINISTRAÇÃO'), false);
   assert.equal(sebraeMapped.description?.startsWith('Área:'), false);
   assert.match(sebraeMapped.description ?? '', /Apoio ao lançamento de consultorias em TI e CRM\./);
+  assert.deepEqual(sebraeMapped.displayCourses, [
+    'Administração',
+    'Ciências Contábeis',
+    'Economia',
+  ]);
+
+  // Compound Brazilian degree names like "Publicidade e Propaganda" must stay intact
+  const mktMapped = mapIelJob(
+    {
+      numeroVaga: 29102,
+      tipoVaga: 'Estágio',
+      tituloVaga: 'Oportunidade na área de Marketing',
+      cidade: 'SALVADOR',
+      empresa: 'SEBRAE',
+      preRequisitos:
+        '- Estar cursando o Ensino Superior em Marketing, Comunicação Social, Publicidade e Propaganda ou áreas correlatas a partir do 3º semestre;',
+      vagaNivelCurso: [{ nivelNome: 'GRADUAÇÃO' }],
+      vagaCurso: [{ nomeCurso: 'MARKETING' }, { nomeCurso: 'PUBLICIDADE E PROPAGANDA' }],
+    },
+    { higherEducationOnly: true },
+  );
+  assert.ok(mktMapped);
+  assert.deepEqual(mktMapped.displayCourses, [
+    'Marketing',
+    'Comunicação Social',
+    'Publicidade e Propaganda',
+  ]);
 });

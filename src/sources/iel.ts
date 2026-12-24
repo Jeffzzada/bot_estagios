@@ -132,6 +132,102 @@ function formatIelReadableText(raw: string): string {
   });
 }
 
+function titleCaseCourse(raw: string): string {
+  const cleaned = raw
+    .replace(/\s+/g, ' ')
+    .replace(/^[-–•:\s]+|[-–•;.,:\s]+$/g, '')
+    .trim();
+  if (!cleaned) return '';
+  if (cleaned !== cleaned.toUpperCase()) return cleaned;
+  const lowerWords = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'em', 'na', 'no', 'para', 'com', 'ou']);
+  return cleaned
+    .toLowerCase()
+    .split(' ')
+    .map((word, idx) => {
+      const up = word.toUpperCase();
+      if (PRESERVED_ACRONYMS.has(up)) return up;
+      if (idx > 0 && lowerWords.has(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+}
+
+function simplifyIelCourseName(raw: string): string {
+  return raw
+    .replace(/\s+com\s+habilita[cç][aã]o\s+em\s+.*$/i, '')
+    .replace(/\s*[-–]\s*[eê]nfase\s+em\s+.*$/i, '')
+    .replace(/\s*[-–]\s*influ[eê]ncia\s+.*$/i, '')
+    .replace(/\s+e\s+pol[ií]ticas\s+p[uú]blicas$/i, '')
+    .replace(/\s+e\s+gest[aã]o\s+social$/i, '')
+    .replace(/\s+e\s+social$/i, '')
+    .replace(/\s+e\s+gest[aã]o\s+de\s+pessoas$/i, '')
+    .replace(/\s+e\s+controladoria$/i, '')
+    .replace(/\s+de\s+empresas$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extractIelDisplayCourses(
+  raw: Pick<IelJobRaw, 'preRequisitos' | 'requisitos' | 'areaAtuacao'>,
+  filteredCourses: string[],
+): string[] {
+  // 1. Prefer the human-written course list inside preRequisitos/requisitos (cleanest, avoids 20 degree variants)
+  const reqText = `${raw.preRequisitos ?? ''}\n${raw.requisitos ?? ''}`;
+  const reqMatch = reqText.match(
+    /(?:cursando(?:\s+o)?|estudantes?\s+de|gradua[cç][aã]o)\s+(?:(?:o\s+)?ensino\s+superior|n[ií]vel\s+superior|curso\s+superior|gradua[cç][aã]o)?\s*(?:em|de)?\s*([^.;\n]{3,220})/i,
+  );
+  if (reqMatch?.[1]) {
+    const cleanedSpan = reqMatch[1]
+      .replace(/\b(?:a\s+partir(?:\s+do)?|do\s+\d+[º°o]|entre\s+o\s+\d+|no\s+\d+[º°o]|ou\s+[aá]reas?\s+correlatas?|ou\s+[aá]reas?\s+afins?|[aá]reas?\s+correlatas?|[aá]reas?\s+afins?|e\s+afins|e\s+correlat\w*)\b[\s\S]*$/i, '')
+      // Shield " e " inside compound Brazilian degree names before splitting list items
+      .replace(
+        /\b(publicidade|controle|an[aá]lise|arquitetura|sanit[aá]ria|turismo|est[eé]tica|petr[oó]leo|comunica[cç][aã]o|marketing|produtor\w*|produ[cç][aã]o|gest[aã]o)\s+e\s+(propaganda|automa[cç][aã]o|desenvolvimento(?:\s+de\s+sistemas)?|urbanismo|ambiental|hotelaria|cosm[eé]tica|g[aá]s|marketing|comunica[cç][aã]o|publicidade|eventos|neg[oó]cios)\b/gi,
+        '$1 __E__ $2',
+      )
+      .replace(/\s+(?:ou|e)\s+/gi, ', ')
+      .replace(/__E__/g, 'e')
+      .trim();
+    const parts = cleanedSpan
+      .split(',')
+      .map((p) => titleCaseCourse(p))
+      .filter((p) => p.length >= 2 && p.length <= 60 && !/^\d+[º°o]?\s*(?:ao|a|semestre|per[ií]odo)/i.test(p));
+    const unique = [...new Set(parts)];
+    if (unique.length > 0) {
+      return unique.slice(0, 8);
+    }
+  }
+
+  // 2. Fallback: simplified unique names from structured vagaCurso
+  if (filteredCourses.length > 0) {
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (const c of filteredCourses) {
+      const simplified = titleCaseCourse(simplifyIelCourseName(c));
+      const key = normalizeText(simplified);
+      if (!simplified || seen.has(key)) continue;
+      seen.add(key);
+      unique.push(simplified);
+      if (unique.length >= 8) break;
+    }
+    if (unique.length > 0) return unique;
+  }
+
+  // 3. Last resort: areaAtuacao split cleanly
+  if (raw.areaAtuacao?.trim()) {
+    const areas = [
+      ...new Set(
+        raw.areaAtuacao
+          .split(/[,;/]+/)
+          .map((a) => titleCaseCourse(a))
+          .filter(Boolean),
+      ),
+    ];
+    if (areas.length > 0) return areas.slice(0, 6);
+  }
+
+  return [];
+}
+
 function cleanIelBenefits(raw?: string | null): string | undefined {
   const cleaned = (raw ?? '').replace(/\s+/g, ' ').replace(/^[-–\s/]+|[-–\s/]+$/g, '').trim();
   if (!cleaned || /^(?:n[aã]o\s+(?:informad|possui|h[aá])|nenhum|sem\s+benef)/i.test(cleaned)) {
@@ -211,6 +307,7 @@ export function mapIelJob(
   if (raw.preRequisitos?.trim()) reqParts.push(raw.preRequisitos.trim());
   if (raw.requisitos?.trim()) reqParts.push(raw.requisitos.trim());
   const requirements = reqParts.join(' • ') || undefined;
+  const displayCourses = extractIelDisplayCourses(raw, courses);
 
   const formattedActivities = raw.atividades ? formatIelReadableText(raw.atividades) : '';
   const areaText = raw.areaAtuacao ? formatIelReadableText(raw.areaAtuacao) : '';
@@ -238,6 +335,7 @@ export function mapIelJob(
     schedule,
     description,
     requirements,
+    displayCourses: displayCourses.length > 0 ? displayCourses : undefined,
     url,
     publishedAt: raw.dataAtivacao ?? undefined,
     deadlineAt: raw.dataFinal ?? undefined,
